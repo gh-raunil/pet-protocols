@@ -21,34 +21,9 @@ import {
   Play,
 } from "lucide-react";
 import toast from "react-hot-toast";
-import { getOrderElapsedInfo, handlePrintKOT } from "../orders/OrdersClient";
+import { formatOrderId, getOrderElapsedInfo, handlePrintKOT } from "@/lib/orderHelpers";
 
-export function formatOrderId(order) {
-  if (!order) return "#PET-0000";
-  const rawId = (order.orderId || order._id || "").toString().trim();
-  if (rawId.startsWith("ORD_")) {
-    const parts = rawId.split("_");
-    if (parts.length >= 3 && parts[parts.length - 1]) {
-      return `#PET-${parts[parts.length - 1].toUpperCase()}`;
-    }
-    const clean = rawId.replace(/^ORD_/i, "");
-    if (clean.length > 8) {
-      return `#PET-${clean.slice(-6).toUpperCase()}`;
-    }
-    return `#PET-${clean.toUpperCase()}`;
-  }
-  if (rawId.startsWith("PET-")) {
-    const clean = rawId.replace(/^PET-/i, "");
-    if (clean.length > 8) {
-      return `#PET-${clean.slice(-6).toUpperCase()}`;
-    }
-    return `#${rawId.toUpperCase()}`;
-  }
-  if (rawId.length > 10) {
-    return `#PET-${rawId.slice(-6).toUpperCase()}`;
-  }
-  return rawId ? `#${rawId.toUpperCase()}` : "#PET-0000";
-}
+export { formatOrderId };
 
 export default function DashboardClient() {
   const { data: session, status } = useSession();

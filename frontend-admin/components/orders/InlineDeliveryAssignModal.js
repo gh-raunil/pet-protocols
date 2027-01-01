@@ -12,8 +12,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { formatOrderId } from "@/app/dashboard/DashboardClient";
-import { checkIsPickup } from "@/app/orders/OrdersClient";
+import { formatOrderId, checkIsPickup } from "@/lib/orderHelpers";
 
 export default function InlineDeliveryAssignModal({
   isOpen,

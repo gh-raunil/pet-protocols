@@ -394,10 +394,36 @@ export default function ProductsClient() {
         canvas.height = height;
         const ctx = canvas.getContext("2d");
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
 
-        callback(dataUrl);
-        toast.success("Category photo selected & optimized!");
+        canvas.toBlob(
+          async (blob) => {
+            if (!blob) {
+              toast.error("Failed to process image file.");
+              return;
+            }
+            const toastId = toast.loading("Uploading category image...");
+            try {
+              const formData = new FormData();
+              formData.append("image", blob, "category.jpg");
+              formData.append("purpose", "category");
+
+              const res = await fetch("/api/restaurant/upload", {
+                method: "POST",
+                body: formData,
+              });
+              const data = await safeParseJson(res);
+              if (!res.ok || !data?.success || !data?.imageUrl) {
+                throw new Error(data?.message || `Upload failed (${res.status})`);
+              }
+              callback(data.imageUrl);
+              toast.success("Category photo uploaded & optimized!", { id: toastId });
+            } catch (err) {
+              toast.error(err?.message || "Failed to upload category image.", { id: toastId });
+            }
+          },
+          "image/jpeg",
+          0.85
+        );
       };
       img.onerror = () => {
         toast.error("Invalid image file format.");

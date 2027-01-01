@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Order from "@/models/Order";
+import "@/models/Restaurant";
+import "@/models/User";
 import { requireSuperAdmin } from "@/lib/authMiddleware";
 import { notifyOrderEvent } from "@/lib/pushService";
 import { restoreStockForOrder } from "@/lib/inventoryService";

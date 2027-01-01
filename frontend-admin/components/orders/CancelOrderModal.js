@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { XCircle, X, RefreshCw } from "lucide-react";
-import { formatOrderId } from "@/app/dashboard/DashboardClient";
+import { formatOrderId } from "@/lib/orderHelpers";
 
 const CANCEL_REASONS = [
   "Kitchen at full capacity / delayed rush",

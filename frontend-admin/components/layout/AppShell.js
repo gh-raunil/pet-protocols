@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { useRestaurantSettings } from "../providers/RestaurantSettingsContext";
 
 // Lazy-load authenticated dashboard chrome so /login never downloads/parses it
 const Sidebar = dynamic(() => import("./Sidebar"));
@@ -19,6 +20,7 @@ export default function AppShell({ children }) {
     session?.user?.role === "restaurant_admin" || session?.user?.role === "admin";
   const isStaff = session?.user?.role === "staff";
   const isRestaurantAdmin = isLeadAdmin || isStaff;
+  const { settings: restaurantSettings } = useRestaurantSettings();
 
   // Sidebar collapsed state for desktop (persisted in localStorage)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -78,19 +80,6 @@ export default function AppShell({ children }) {
       window.addEventListener("pet_protocols_kitchen_active_changed", handleKitchenEvent);
       window.addEventListener("storage", handleStorage);
 
-      if (isRestaurantAdmin) {
-        fetch("/api/restaurant/settings")
-          .then((res) => res.json())
-          .then((data) => {
-            if (data.success && data.restaurant) {
-              const active = data.restaurant.isOpen !== false && data.restaurant.acceptingOrders !== false;
-              setKitchenActive(active);
-              localStorage.setItem("restaurant_kitchen_active", String(active));
-            }
-          })
-          .catch(() => {});
-      }
-
       return () => {
         window.removeEventListener("pet_protocols_unresponded_orders_count", handleCountEvent);
         window.removeEventListener("pet_protocols_kitchen_active_changed", handleKitchenEvent);
@@ -98,6 +87,13 @@ export default function AppShell({ children }) {
       };
     }
   }, [isRestaurantAdmin]);
+
+  useEffect(() => {
+    if (!restaurantSettings) return;
+    const active =
+      restaurantSettings.isOpen !== false && restaurantSettings.acceptingOrders !== false;
+    setKitchenActive(active);
+  }, [restaurantSettings]);
 
   function toggleSidebarCollapse() {
     setSidebarCollapsed((prev) => {

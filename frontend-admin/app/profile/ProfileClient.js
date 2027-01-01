@@ -203,75 +203,91 @@ export default function RestaurantAdminProfileClient() {
     playChime(chimeId, 1.0);
   }
 
-  function handleImageUpload(e) {
+  async function handleImageUpload(e) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
 
-    if (file.size > 2 * 1024 * 1024) {
-      showToastNotification("error", "Image size should be less than 2MB.");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      showToastNotification("error", "Only JPEG, PNG, and WebP images are supported.");
       return;
     }
 
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const base64 = reader.result;
-      const latestProfile = profileDataRef.current;
-      const previousImage = latestProfile.image;
-      setProfileData((prev) => ({ ...prev, image: base64 }));
+    if (file.size > 5 * 1024 * 1024) {
+      showToastNotification("error", "Image size should be less than 5MB.");
+      return;
+    }
+
+    const latestProfile = profileDataRef.current;
+    const previousImage = latestProfile.image;
+
+    try {
+      const formData = new FormData();
+      formData.append("image", file);
+      formData.append("purpose", "avatar");
+
+      const uploadRes = await fetch("/api/restaurant/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const uploadCt = uploadRes.headers.get("content-type") || "";
+      const uploadData = uploadCt.includes("application/json") ? await uploadRes.json() : null;
+      if (!uploadRes.ok || !uploadData?.success || !uploadData?.imageUrl) {
+        throw new Error(uploadData?.message || "Failed to upload profile photo.");
+      }
+
+      const imageUrl = uploadData.imageUrl;
+      setProfileData((prev) => ({ ...prev, image: imageUrl }));
+
+      const res = await fetch("/api/restaurant/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: latestProfile.name || session?.user?.name,
+          phone: latestProfile.phone,
+          roleTitle: latestProfile.roleTitle,
+          image: imageUrl,
+        }),
+      });
+
+      const ct = res.headers.get("content-type") || "";
+      const data = ct.includes("application/json") ? await res.json() : null;
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || "Failed to update profile photo.");
+      }
+
+      const isStaffUser = session?.user?.role === "staff";
+      const storageKey = isStaffUser
+        ? `pet_protocols_staff_profile_${session?.user?.id || session?.user?.email || "staff"}`
+        : "pet_protocols_manager_profile";
 
       try {
-        const res = await fetch("/api/restaurant/profile", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: latestProfile.name || session?.user?.name,
-            phone: latestProfile.phone,
-            roleTitle: latestProfile.roleTitle,
-            image: base64,
-          }),
-        });
-
-        const ct = res.headers.get("content-type") || "";
-        const data = ct.includes("application/json") ? await res.json() : null;
-        if (!res.ok || data?.success === false) {
-          throw new Error(data?.message || "Failed to update profile photo.");
-        }
-
-        const isStaffUser = session?.user?.role === "staff";
-        const storageKey = isStaffUser
-          ? `pet_protocols_staff_profile_${session?.user?.id || session?.user?.email || "staff"}`
-          : "pet_protocols_manager_profile";
-
-        try {
-          const currentLocal = JSON.parse(localStorage.getItem(storageKey) || "{}");
-          const updated = { ...currentLocal, ...profileDataRef.current, image: base64, email: session?.user?.email };
-          localStorage.setItem(storageKey, JSON.stringify(updated));
-        } catch {
-          // Ignore storage quota errors
-        }
-
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("pet_protocols_profile_updated", {
-              detail: {
-                image: base64,
-                isStaff: isStaffUser,
-                email: session?.user?.email,
-                userId: session?.user?.id,
-              },
-            })
-          );
-        }
-
-        showToastNotification("success", "Profile photo updated successfully!");
-      } catch (err) {
-        console.error("Failed to auto-save profile photo:", err);
-        setProfileData((prev) => ({ ...prev, image: previousImage }));
-        showToastNotification("error", err?.message || "Failed to update profile photo.");
+        const currentLocal = JSON.parse(localStorage.getItem(storageKey) || "{}");
+        const updated = { ...currentLocal, ...profileDataRef.current, image: imageUrl, email: session?.user?.email };
+        localStorage.setItem(storageKey, JSON.stringify(updated));
+      } catch {
+        // Ignore storage quota errors
       }
-    };
-    reader.readAsDataURL(file);
+
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("pet_protocols_profile_updated", {
+            detail: {
+              image: imageUrl,
+              isStaff: isStaffUser,
+              email: session?.user?.email,
+              userId: session?.user?.id,
+            },
+          })
+        );
+      }
+
+      showToastNotification("success", "Profile photo updated successfully!");
+    } catch (err) {
+      console.error("Failed to auto-save profile photo:", err);
+      setProfileData((prev) => ({ ...prev, image: previousImage }));
+      showToastNotification("error", err?.message || "Failed to update profile photo.");
+    }
   }
 
   async function handleRemoveImage() {

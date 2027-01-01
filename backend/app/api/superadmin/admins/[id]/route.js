@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import User from "@/models/User";
+import "@/models/Restaurant";
 import { requireSuperAdmin } from "@/lib/authMiddleware";
 
 import bcrypt from "bcryptjs";

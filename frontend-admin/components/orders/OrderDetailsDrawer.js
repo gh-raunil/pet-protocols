@@ -16,8 +16,7 @@ import {
   ExternalLink,
   FileText,
 } from "lucide-react";
-import { formatOrderId } from "@/app/dashboard/DashboardClient";
-import { getOrderElapsedInfo, checkIsPickup } from "@/app/orders/OrdersClient";
+import { formatOrderId, getOrderElapsedInfo, checkIsPickup } from "@/lib/orderHelpers";
 
 export default function OrderDetailsDrawer({
   isOpen,

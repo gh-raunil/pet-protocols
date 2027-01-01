@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { useRestaurantSettings } from "../providers/RestaurantSettingsContext";
 import {
   LayoutDashboard,
   ShoppingBag,
@@ -61,9 +62,7 @@ export default function Sidebar({
   const userName = session?.user?.name || (isStaff ? "Staff" : "Manager");
   const userInitial = userName.trim().charAt(0).toUpperCase() || "S";
 
-  const [enabledFeatures, setEnabledFeatures] = useState(
-    session?.user?.enabledFeatures !== undefined ? session.user.enabledFeatures : null
-  );
+  const { enabledFeatures } = useRestaurantSettings();
 
   const [effectivePendingCount, setEffectivePendingCount] = useState(unrespondedCount);
 
@@ -83,49 +82,6 @@ export default function Sidebar({
       window.removeEventListener("pet_protocols_unresponded_orders_count", handleCountUpdate);
     };
   }, []);
-
-  useEffect(() => {
-    if (session?.user?.enabledFeatures !== undefined) {
-      setEnabledFeatures(session.user.enabledFeatures);
-    }
-  }, [session?.user?.enabledFeatures]);
-
-  useEffect(() => {
-    if (!isRestaurantAdmin) return;
-    let isMounted = true;
-    let activeController = null;
-
-    function refreshFeatures() {
-      if (activeController) {
-        activeController.abort();
-      }
-      const controller = new AbortController();
-      activeController = controller;
-      fetch("/api/restaurant/settings", { signal: controller.signal })
-        .then(async (res) => {
-          if (!res.ok) return null;
-          return res.json();
-        })
-        .then((data) => {
-          if (!isMounted || !data) return;
-          if (data.success && Array.isArray(data.restaurant?.enabledFeatures)) {
-            setEnabledFeatures(data.restaurant.enabledFeatures);
-          }
-        })
-        .catch(() => {});
-    }
-    refreshFeatures();
-    window.addEventListener("focus", refreshFeatures);
-    window.addEventListener("pet_protocols_features_updated", refreshFeatures);
-    return () => {
-      isMounted = false;
-      if (activeController) {
-        activeController.abort();
-      }
-      window.removeEventListener("focus", refreshFeatures);
-      window.removeEventListener("pet_protocols_features_updated", refreshFeatures);
-    };
-  }, [isRestaurantAdmin]);
 
   // Master Navigation Groups Definition
   const navigationGroups = useMemo(() => {

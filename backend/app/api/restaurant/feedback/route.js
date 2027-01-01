@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Feedback, { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES } from "@/models/Feedback";
 import Order from "@/models/Order";
+import "@/models/User";
 import { requireRestaurantAdmin } from "@/lib/authMiddleware";
 import mongoose from "mongoose";
 

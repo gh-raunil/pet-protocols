@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import connectDB from '@/lib/db'
 import Product from '@/models/Product'
+import '@/models/Restaurant'
 import mongoose from 'mongoose'
 
 // GET single product

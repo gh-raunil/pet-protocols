@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Offer from "@/models/Offer";
+import "@/models/Product";
 import { requireRestaurantAdmin } from "@/lib/authMiddleware";
 
 // GET — List offers for the logged-in restaurant

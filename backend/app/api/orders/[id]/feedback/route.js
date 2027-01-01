@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Order from "@/models/Order";
 import User from "@/models/User";
+import "@/models/Restaurant";
 import Feedback, { COMPLAINT_CATEGORIES } from "@/models/Feedback";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";

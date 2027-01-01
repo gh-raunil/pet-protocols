@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Offer from "@/models/Offer";
+import "@/models/Product";
 import { requireRestaurantAdmin } from "@/lib/authMiddleware";
 
 // PUT — Update an offer owned by the logged-in restaurant

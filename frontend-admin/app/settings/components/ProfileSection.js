@@ -117,22 +117,42 @@ export default function ProfileSection() {
     playChime(chimeId, 1.0);
   }
 
-  function handleImageUpload(e) {
+  async function handleImageUpload(e) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
 
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error("Image size must be less than 2MB.");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      toast.error("Only JPEG, PNG, and WebP images are supported.");
       return;
     }
 
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const base64 = reader.result;
-      setProfileData((prev) => ({ ...prev, image: base64 }));
-    };
-    reader.readAsDataURL(file);
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Image size must be less than 5MB.");
+      return;
+    }
+
+    const toastId = toast.loading("Uploading photo...");
+    try {
+      const formData = new FormData();
+      formData.append("image", file);
+      formData.append("purpose", "avatar");
+
+      const res = await fetch("/api/restaurant/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const ct = res.headers.get("content-type") || "";
+      const data = ct.includes("application/json") ? await res.json() : null;
+      if (!res.ok || !data?.success || !data?.imageUrl) {
+        throw new Error(data?.message || "Failed to upload photo.");
+      }
+
+      setProfileData((prev) => ({ ...prev, image: data.imageUrl }));
+      toast.success("Photo uploaded! Click Save to apply.", { id: toastId });
+    } catch (err) {
+      toast.error(err?.message || "Failed to upload photo.", { id: toastId });
+    }
   }
 
   async function handleSaveProfile(e) {

@@ -1,72 +1,26 @@
 "use client";
 
 import { useSession } from "next-auth/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
 import Link from "next/link";
 import CustomSpinner from "../ui/CustomSpinner";
+import { useRestaurantSettings } from "../providers/RestaurantSettingsContext";
 import { ShieldAlert, ArrowLeft, RefreshCw, AlertTriangle } from "lucide-react";
 
 export default function FeatureGuard({ featureKey, featureName, children }) {
   const { data: session, status } = useSession();
-  const [enabledFeatures, setEnabledFeatures] = useState(
-    session?.user?.enabledFeatures !== undefined ? session.user.enabledFeatures : null
-  );
-  const [loading, setLoading] = useState(true);
-  const [fetchError, setFetchError] = useState(false);
-  const [retryToken, setRetryToken] = useState(0);
-
-  useEffect(() => {
-    if (session?.user?.enabledFeatures !== undefined) {
-      setEnabledFeatures(session.user.enabledFeatures);
-    }
-  }, [session?.user?.enabledFeatures]);
-
-  useEffect(() => {
-    if (status === "unauthenticated") {
-      setLoading(false);
-      setFetchError(false);
-      return;
-    }
-    if (status !== "authenticated") return;
-
-    const controller = new AbortController();
-    let isMounted = true;
-    setLoading(true);
-    setFetchError(false);
-
-    fetch("/api/restaurant/settings", { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`Settings request failed (${res.status})`);
-        }
-        const data = await res.json();
-        if (!isMounted) return;
-        if (data?.success && Array.isArray(data.restaurant?.enabledFeatures)) {
-          setEnabledFeatures(data.restaurant.enabledFeatures);
-          setFetchError(false);
-        } else {
-          setFetchError(true);
-        }
-      })
-      .catch((err) => {
-        if (!isMounted || err?.name === "AbortError") return;
-        setFetchError(true);
-      })
-      .finally(() => {
-        if (isMounted) setLoading(false);
-      });
-
-    return () => {
-      isMounted = false;
-      controller.abort();
-    };
-  }, [status, retryToken]);
+  const {
+    enabledFeatures,
+    loading,
+    error: fetchError,
+    refreshSettings,
+  } = useRestaurantSettings();
 
   const handleRetry = useCallback(() => {
-    setRetryToken((prev) => prev + 1);
-  }, []);
+    refreshSettings();
+  }, [refreshSettings]);
 
-  if (status === "loading" || (loading && enabledFeatures === null)) {
+  if (status === "loading" || ((loading || (status === "authenticated" && !fetchError)) && enabledFeatures === null)) {
     return (
       <div className="min-h-[60vh] flex items-center justify-center py-16">
         <CustomSpinner size="md" label={`Checking ${featureName || "Module"} Authorization...`} />

@@ -16,9 +16,21 @@ import {
 import FeatureGuard from "@/components/auth/FeatureGuard";
 
 const SCOPE_OPTIONS = [
-  { id: "all", label: "All-Time" },
   { id: "today", label: "Today" },
+  { id: "24h", label: "24h" },
+  { id: "7d", label: "7d" },
+  { id: "30d", label: "30d" },
+  { id: "all", label: "All-Time" },
 ];
+
+function formatDeltaBadge(value, suffix = "%") {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const sign = value > 0 ? "+" : "";
+  return {
+    text: `${sign}${value}${suffix}`,
+    positive: value >= 0,
+  };
+}
 
 export default function AnalyticsClient() {
   const { status } = useSession();
@@ -36,62 +48,86 @@ export default function AnalyticsClient() {
     }
   }, [status, router]);
 
-  const loadAnalytics = useCallback(async () => {
-    if (status !== "authenticated") return;
+  const loadAnalytics = useCallback(
+    async (selectedScope = scope) => {
+      if (status !== "authenticated") return;
 
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    try {
-      setLoading(true);
-      setError("");
-      const res = await fetch("/api/restaurant/stats", {
-        signal: controller.signal,
-        cache: "no-store",
-      });
-
-      const contentType = res.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) {
-        throw new Error(`Unexpected response from server (${res.status})`);
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
       }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
-      const data = await res.json();
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.message || data?.error || `Failed to load analytics (${res.status})`);
-      }
+      try {
+        setLoading(true);
+        setError("");
+        const res = await fetch(
+          `/api/restaurant/stats?range=${encodeURIComponent(selectedScope)}`,
+          {
+            signal: controller.signal,
+            cache: "no-store",
+          }
+        );
 
-      setStats(data.stats || {});
-    } catch (err) {
-      if (err?.name === "AbortError") return;
-      console.error("Analytics fetch error:", err);
-      setError(err?.message || "Unable to load analytics right now. Please try again.");
-      setStats(null);
-    } finally {
-      if (abortControllerRef.current === controller) {
-        setLoading(false);
+        const contentType = res.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) {
+          throw new Error(`Unexpected response from server (${res.status})`);
+        }
+
+        const data = await res.json();
+        if (!res.ok || !data?.success) {
+          throw new Error(
+            data?.message || data?.error || `Failed to load analytics (${res.status})`
+          );
+        }
+
+        setStats(data.stats || {});
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+        console.error("Analytics fetch error:", err);
+        setError(err?.message || "Unable to load analytics right now. Please try again.");
+        setStats(null);
+      } finally {
+        if (abortControllerRef.current === controller) {
+          setLoading(false);
+        }
       }
-    }
-  }, [status]);
+    },
+    [status, scope]
+  );
 
   useEffect(() => {
     if (status === "authenticated") {
-      loadAnalytics();
+      loadAnalytics(scope);
     }
     return () => {
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
       }
     };
-  }, [status, loadAnalytics]);
+  }, [status, scope, loadAnalytics]);
 
-  const isToday = scope === "today";
   const hasStats = stats !== null && !error;
 
-  const rawRevenue = isToday ? stats?.todayRevenue : stats?.totalRevenue;
-  const rawOrders = isToday ? stats?.todayOrders : stats?.totalOrders;
+  const rawRevenue =
+    typeof stats?.rangeRevenue === "number"
+      ? stats.rangeRevenue
+      : scope === "today"
+        ? stats?.todayRevenue
+        : stats?.totalRevenue;
+  const rawOrders =
+    typeof stats?.rangeOrders === "number"
+      ? stats.rangeOrders
+      : scope === "today"
+        ? stats?.todayOrders
+        : stats?.totalOrders;
+  const rawDelivered =
+    typeof stats?.rangeDeliveredOrders === "number"
+      ? stats.rangeDeliveredOrders
+      : scope === "today"
+        ? stats?.todayDeliveredOrders
+        : stats?.deliveredOrders;
+
   const totalRevenue = typeof rawRevenue === "number" ? rawRevenue : null;
   const totalOrders = typeof rawOrders === "number" ? rawOrders : null;
   const avgOrderValue =
@@ -99,21 +135,29 @@ export default function AnalyticsClient() {
       ? Math.round(totalRevenue / totalOrders)
       : null;
 
-  const deliveredCount =
-    typeof stats?.deliveredOrders === "number" ? stats.deliveredOrders : null;
+  const deliveredCount = typeof rawDelivered === "number" ? rawDelivered : null;
   const fulfillmentRate =
     deliveredCount !== null && totalOrders !== null && totalOrders > 0
       ? Math.round((deliveredCount / totalOrders) * 100)
       : null;
 
+  const comparison = stats?.comparison || null;
+  const revenueDelta = formatDeltaBadge(comparison?.revenueChange, "%");
+  const ordersDelta = formatDeltaBadge(comparison?.ordersChange, "%");
+  const aovDelta = formatDeltaBadge(comparison?.aovChange, "%");
+  const fulfillmentDelta = formatDeltaBadge(comparison?.fulfillmentChange, " pts");
+
   const topItems = Array.isArray(stats?.topItems) ? stats.topItems : [];
   const peakHours = Array.isArray(stats?.peakHours) ? stats.peakHours : [];
 
-  const scopeLabel = isToday
-    ? stats?.selectedDate
-      ? `Today (${stats.selectedDate})`
-      : "Today"
-    : "All-Time";
+  const scopeLabelMap = {
+    today: stats?.selectedDate ? `Today (${stats.selectedDate})` : "Today",
+    "24h": "Last 24 Hours",
+    "7d": "Last 7 Days",
+    "30d": "Last 30 Days",
+    all: "All-Time",
+  };
+  const scopeLabel = scopeLabelMap[scope] || "All-Time";
 
   if (status === "loading" || status === "unauthenticated") {
     return (
@@ -150,7 +194,7 @@ export default function AnalyticsClient() {
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={loadAnalytics}
+              onClick={() => loadAnalytics(scope)}
               disabled={loading}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-white/5 border border-stone-200/90 dark:border-white/10 text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white text-xs font-semibold shadow-xs transition cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
             >
@@ -199,7 +243,7 @@ export default function AnalyticsClient() {
             </div>
             <button
               type="button"
-              onClick={loadAnalytics}
+              onClick={() => loadAnalytics(scope)}
               disabled={loading}
               className="shrink-0 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
@@ -212,9 +256,9 @@ export default function AnalyticsClient() {
         <p className="text-xs text-stone-600 dark:text-stone-400">
           Showing live <span className="font-semibold text-stone-900 dark:text-white">{scopeLabel}</span> totals from{" "}
           <code className="text-[11px] font-mono bg-stone-100 dark:bg-white/5 px-1.5 py-0.5 rounded">
-            /api/restaurant/stats
+            /api/restaurant/stats?range={scope}
           </code>
-          . Custom date ranges (24h, 7d, 30d) and period-over-period comparisons are not yet provided by this endpoint.
+          {comparison?.label ? ` • Comparisons shown ${comparison.label} (IST).` : " • All timestamps calculated in IST."}
         </p>
 
         {/* Metric Tiles */}
@@ -228,12 +272,25 @@ export default function AnalyticsClient() {
                 <IndianRupee size={16} />
               </div>
             </div>
-            <div className="text-2xl font-black text-stone-900 dark:text-white truncate">
-              {loading && !hasStats
-                ? "..."
-                : totalRevenue !== null
-                  ? `₹${totalRevenue.toLocaleString("en-IN")}`
-                  : "—"}
+            <div className="flex items-baseline justify-between gap-2 min-w-0">
+              <div className="text-2xl font-black text-stone-900 dark:text-white truncate">
+                {loading && !hasStats
+                  ? "..."
+                  : totalRevenue !== null
+                    ? `₹${totalRevenue.toLocaleString("en-IN")}`
+                    : "—"}
+              </div>
+              {revenueDelta && (
+                <span
+                  className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                    revenueDelta.positive
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {revenueDelta.text}
+                </span>
+              )}
             </div>
             <div className="mt-2 text-xs text-stone-600 dark:text-stone-400 font-medium truncate">
               {scopeLabel} non-cancelled orders
@@ -249,12 +306,25 @@ export default function AnalyticsClient() {
                 <ShoppingBag size={16} />
               </div>
             </div>
-            <div className="text-2xl font-black text-stone-900 dark:text-white truncate">
-              {loading && !hasStats
-                ? "..."
-                : totalOrders !== null
-                  ? `${totalOrders.toLocaleString("en-IN")} ${totalOrders === 1 ? "Order" : "Orders"}`
-                  : "—"}
+            <div className="flex items-baseline justify-between gap-2 min-w-0">
+              <div className="text-2xl font-black text-stone-900 dark:text-white truncate">
+                {loading && !hasStats
+                  ? "..."
+                  : totalOrders !== null
+                    ? `${totalOrders.toLocaleString("en-IN")} ${totalOrders === 1 ? "Order" : "Orders"}`
+                    : "—"}
+              </div>
+              {ordersDelta && (
+                <span
+                  className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                    ordersDelta.positive
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {ordersDelta.text}
+                </span>
+              )}
             </div>
             <div className="mt-2 text-xs text-stone-600 dark:text-stone-400 font-medium truncate">
               {scopeLabel} order count
@@ -270,12 +340,25 @@ export default function AnalyticsClient() {
                 <Layers size={16} />
               </div>
             </div>
-            <div className="text-2xl font-black text-stone-900 dark:text-white truncate">
-              {loading && !hasStats
-                ? "..."
-                : avgOrderValue !== null
-                  ? `₹${avgOrderValue.toLocaleString("en-IN")}`
-                  : "—"}
+            <div className="flex items-baseline justify-between gap-2 min-w-0">
+              <div className="text-2xl font-black text-stone-900 dark:text-white truncate">
+                {loading && !hasStats
+                  ? "..."
+                  : avgOrderValue !== null
+                    ? `₹${avgOrderValue.toLocaleString("en-IN")}`
+                    : "—"}
+              </div>
+              {aovDelta && (
+                <span
+                  className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                    aovDelta.positive
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {aovDelta.text}
+                </span>
+              )}
             </div>
             <div className="mt-2 text-xs text-stone-600 dark:text-stone-400 font-medium truncate">
               {totalOrders === 0 ? "No orders in this scope yet" : "Revenue divided by orders"}
@@ -291,12 +374,25 @@ export default function AnalyticsClient() {
                 <Award size={16} />
               </div>
             </div>
-            <div className="text-2xl font-black text-stone-900 dark:text-white truncate">
-              {loading && !hasStats
-                ? "..."
-                : fulfillmentRate !== null
-                  ? `${fulfillmentRate}%`
-                  : "—"}
+            <div className="flex items-baseline justify-between gap-2 min-w-0">
+              <div className="text-2xl font-black text-stone-900 dark:text-white truncate">
+                {loading && !hasStats
+                  ? "..."
+                  : fulfillmentRate !== null
+                    ? `${fulfillmentRate}%`
+                    : "—"}
+              </div>
+              {fulfillmentDelta && (
+                <span
+                  className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                    fulfillmentDelta.positive
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {fulfillmentDelta.text}
+                </span>
+              )}
             </div>
             <div className="mt-2 text-xs text-stone-600 dark:text-stone-400 font-medium truncate">
               {deliveredCount !== null
@@ -356,12 +452,12 @@ export default function AnalyticsClient() {
             ) : (
               <div className="rounded-xl border border-dashed border-stone-200 dark:border-white/10 bg-stone-50/60 dark:bg-white/[0.02] p-6 text-center space-y-1">
                 <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
-                  Item-level breakdown unavailable
+                  {loading && !hasStats ? "Loading top items..." : "No menu sales in this timeframe"}
                 </p>
                 <p className="text-xs text-stone-600 dark:text-stone-400">
                   {loading && !hasStats
                     ? "Loading restaurant analytics..."
-                    : "The current stats endpoint does not yet return top-selling menu items."}
+                    : `No non-cancelled item orders recorded for ${scopeLabel}.`}
                 </p>
               </div>
             )}
@@ -407,12 +503,12 @@ export default function AnalyticsClient() {
             ) : (
               <div className="rounded-xl border border-dashed border-stone-200 dark:border-white/10 bg-stone-50/60 dark:bg-white/[0.02] p-6 text-center space-y-1">
                 <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
-                  Hourly order breakdown unavailable
+                  {loading && !hasStats ? "Loading rush hours..." : "No hourly order data in this timeframe"}
                 </p>
                 <p className="text-xs text-stone-600 dark:text-stone-400">
                   {loading && !hasStats
                     ? "Loading restaurant analytics..."
-                    : "The current stats endpoint does not yet return peak ordering hour data."}
+                    : `No non-cancelled orders recorded for ${scopeLabel}.`}
                 </p>
               </div>
             )}

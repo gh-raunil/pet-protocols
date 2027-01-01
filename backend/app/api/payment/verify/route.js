@@ -4,6 +4,7 @@ import Razorpay from 'razorpay';
 import connectDB from '@/lib/db';
 import Order from '@/models/Order';
 import Restaurant from '@/models/Restaurant';
+import '@/models/User';
 import PaymentIntent from '@/models/PaymentIntent';
 import { deductStockForOrder } from '@/lib/inventoryService';
 import { notifyOrderEvent } from '@/lib/pushService';

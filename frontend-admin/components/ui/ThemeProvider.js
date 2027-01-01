@@ -126,26 +126,6 @@ export function ThemeProvider({ children }) {
     applyAccent(savedAccent);
     setMounted(true);
 
-    // Fetch restaurant's saved appearance from API to sync authentic restaurant accent (skip on / and /login*)
-    let controller = null;
-    const pathname = typeof window !== "undefined" ? window.location.pathname : "";
-    if (pathname && pathname !== "/" && !pathname.startsWith("/login")) {
-      controller = new AbortController();
-      fetch("/api/restaurant/settings", { signal: controller.signal })
-        .then((res) => {
-          if (res.status === 401 || res.status === 403 || !res.ok) return null;
-          return res.json();
-        })
-        .then((data) => {
-          if (!isMounted) return;
-          const serverAccent = data?.success && data?.restaurant?.appearance?.primaryColor;
-          if (serverAccent && serverAccent !== savedAccent) {
-            setAccentColor(serverAccent);
-          }
-        })
-        .catch(() => {});
-    }
-
     // Listen to system changes if in system mode
     let mediaQuery = null;
     let handleChange = null;
@@ -163,7 +143,6 @@ export function ThemeProvider({ children }) {
 
     return () => {
       isMounted = false;
-      if (controller) controller.abort();
       if (mediaQuery && handleChange) {
         mediaQuery.removeEventListener("change", handleChange);
       }

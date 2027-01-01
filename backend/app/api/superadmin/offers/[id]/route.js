@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Offer from "@/models/Offer";
+import "@/models/Restaurant";
+import "@/models/Product";
+import "@/models/User";
 import { requireSuperAdmin } from "@/lib/authMiddleware";
 
 export async function PUT(request, { params }) {

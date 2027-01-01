@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import connectDB from "@/lib/db";
 import Offer from "@/models/Offer";
 import Restaurant from "@/models/Restaurant";
+import "@/models/Product";
 
 // GET — List active customer-facing offers
 export async function GET(request) {

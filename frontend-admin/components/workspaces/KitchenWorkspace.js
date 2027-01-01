@@ -19,7 +19,7 @@ import {
 import { getOrderDistanceInfo } from "@/lib/geoDistance";
 import OutOfRangeOrderModal from "@/components/orders/OutOfRangeOrderModal";
 import Tooltip from "@/components/ui/Tooltip";
-import { formatOrderId } from "@/app/dashboard/DashboardClient";
+import { formatOrderId } from "@/lib/orderHelpers";
 
 export default function KitchenWorkspace({ restaurantName = "" }) {
   const [orders, setOrders] = useState([]);

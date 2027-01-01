@@ -1,10 +1,11 @@
 "use client";
 import { SessionProvider } from "next-auth/react";
+import { RestaurantSettingsProvider } from "@/components/providers/RestaurantSettingsContext";
 
 export default function Providers({ children }) {
   return (
     <SessionProvider>
-      {children}
+      <RestaurantSettingsProvider>{children}</RestaurantSettingsProvider>
     </SessionProvider>
   );
 }

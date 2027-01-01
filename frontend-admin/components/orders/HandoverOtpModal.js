@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { CheckCircle2, X, RefreshCw, KeyRound, AlertTriangle } from "lucide-react";
-import { formatOrderId } from "@/app/dashboard/DashboardClient";
+import { formatOrderId } from "@/lib/orderHelpers";
 
 export default function HandoverOtpModal({
   isOpen,

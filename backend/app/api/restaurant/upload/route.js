@@ -56,12 +56,20 @@ function detectImageMimeType(buf) {
 
 export async function POST(request) {
   try {
-    const auth = await requireRestaurantAdmin();
+    const auth = await requireRestaurantAdmin({ allowStaff: true });
     if (auth.error) {
       return NextResponse.json({ success: false, message: auth.error }, { status: auth.status });
     }
 
     const formData = await request.formData();
+    const purpose = String(formData.get('purpose') || 'dish').toLowerCase();
+    const isStaffUser = String(auth.user?.role || '').toLowerCase() === 'staff';
+    if (isStaffUser && purpose !== 'avatar') {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: Only restaurant administrators can upload menu images.' },
+        { status: 403 }
+      );
+    }
     const file = formData.get('image');
 
     if (!file || typeof file === 'string') {
@@ -140,9 +148,11 @@ export async function POST(request) {
     if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
       try {
         const result = await cloudinary.uploader.upload(base64, {
-          folder: 'pet-protocols/dishes',
+          folder: purpose === 'avatar' ? 'pet-protocols/avatars' : 'pet-protocols/dishes',
           transformation: [
-            { width: 800, height: 600, crop: 'limit', quality: 'auto', fetch_format: 'auto' }
+            purpose === 'avatar'
+              ? { width: 400, height: 400, crop: 'fill', gravity: 'face', quality: 'auto', fetch_format: 'auto' }
+              : { width: 800, height: 600, crop: 'limit', quality: 'auto', fetch_format: 'auto' }
           ]
         });
 
