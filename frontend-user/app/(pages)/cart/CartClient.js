@@ -245,16 +245,18 @@ export default function CartClient() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8 pb-6 border-b border-[var(--border-color)]">
         <div>
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--brand-accent)] mb-1">
-            <UtensilsCrossed size={14} /> Curated Order Selection
-          </div>
           <h1 className="text-3xl sm:text-5xl font-serif font-black text-[var(--text-main)] tracking-tight">
             Review Your <span className="text-[var(--brand-accent)]">Cart</span>
           </h1>
           <div className="flex items-center gap-3 mt-1.5 flex-wrap">
-            <p className="text-xs sm:text-sm text-[var(--text-muted)]">
-              {items.reduce((acc, i) => acc + (i.quantity || 1), 0)} items ready for kitchen preparation • Fresh food. Zero compromises.
-            </p>
+            {(() => {
+              const totalQty = items.reduce((acc, i) => acc + (i.quantity || 1), 0);
+              return (
+                <p className="text-xs sm:text-sm text-[var(--text-muted)]">
+                  {totalQty} {totalQty === 1 ? "item" : "items"} ready for checkout
+                </p>
+              );
+            })()}
             {isSyncing && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--brand-accent)]/10 text-[var(--brand-accent)] border border-[var(--brand-accent)]/20 text-[11px] font-semibold">
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-accent)] animate-pulse" />
@@ -434,7 +436,7 @@ export default function CartClient() {
               Order Summary
             </h2>
             <span className="text-xs font-mono font-bold text-[var(--brand-accent)]">
-              {items.length} {items.length === 1 ? "line item" : "line items"}
+              {items.length} {items.length === 1 ? "item" : "items"}
             </span>
           </div>
 
@@ -598,18 +600,11 @@ export default function CartClient() {
               <span>{hasBlockingIssues ? "Resolve Cart Issues to Proceed" : "Proceed to Checkout"}</span>
               <ArrowRight size={16} />
             </button>
-
-            <Link
-              href="/menu"
-              className="w-full min-h-[44px] py-3 rounded-2xl bg-[var(--bg-sub)] border border-[var(--border-color)] text-[var(--text-main)] hover:border-[var(--brand-accent)]/40 font-semibold text-xs transition flex items-center justify-center cursor-pointer active:scale-98 focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)] focus:outline-hidden"
-            >
-              Add More Dishes
-            </Link>
           </div>
 
           <div className="pt-2 border-t border-[var(--border-color)] flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
             <ShieldCheck size={16} className="text-emerald-500 shrink-0" />
-            <span>Verified final billing calculated securely by backend engine.</span>
+            <span>Prices are verified at checkout.</span>
           </div>
         </div>
       </div>

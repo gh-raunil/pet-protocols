@@ -126,15 +126,15 @@ export default function CustomerNotificationSection({ className = "" }) {
         {isSupported && (
           <div className="flex items-center gap-2 shrink-0">
             {isSubscribed ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 text-xs font-bold">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
                 <CheckCircle2 size={13} /> Push Enabled
               </span>
             ) : permission === "denied" ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-500 text-xs font-bold">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-800 dark:text-rose-300 text-xs font-bold">
                 <AlertCircle size={13} /> Blocked
               </span>
             ) : permission === "granted" ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-500 text-xs font-bold">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-bold">
                 <Sparkles size={13} /> Ready to Activate
               </span>
             ) : (
@@ -155,7 +155,7 @@ export default function CustomerNotificationSection({ className = "" }) {
                 Web Push Order Alerts ({currentDeviceLabel})
               </span>
               {isSubscribed && (
-                <span className="text-[10px] uppercase font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
+                <span className="text-[10px] uppercase font-black px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300">
                   Active
                 </span>
               )}
@@ -164,8 +164,8 @@ export default function CustomerNotificationSection({ className = "" }) {
               Receive native lock-screen & desktop push alerts when your order is placed, confirmed, cooking, and out for delivery.
             </p>
             {permission === "denied" && (
-              <p className="text-[11px] text-rose-400 mt-1 flex items-center gap-1.5">
-                <AlertCircle size={13} /> Notifications are blocked. Tap the padlock icon next to your URL (or Android Settings) to allow.
+              <p className="text-[11px] text-rose-700 dark:text-rose-400 mt-1 flex items-center gap-1.5 font-medium">
+                <AlertCircle size={13} className="shrink-0" /> Notifications are blocked. Tap the padlock icon next to your URL (or Android Settings) to allow.
               </p>
             )}
           </div>
@@ -363,7 +363,8 @@ export default function CustomerNotificationSection({ className = "" }) {
                   <button
                     type="button"
                     onClick={() => revokeDevice(dev.id)}
-                    className="p-1.5 rounded-lg text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
+                    aria-label={`Revoke push notifications for ${dev.deviceLabel || "this device"}`}
+                    className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg text-rose-700 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer shrink-0"
                     title="Revoke push notifications on this device"
                   >
                     <Trash2 size={14} />

@@ -301,49 +301,63 @@ export default function ProductDetailClient({ product }) {
     }
   }, [product, addRecentDish]);
 
-  // Fetch live reviews and similar products
+  // Fetch live reviews, similar dishes, and active offers in parallel
   useEffect(() => {
+    const productId = product?._id;
+    if (!productId) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function fetchJsonSafe(url) {
+      const res = await fetch(url, { signal });
+      if (!res.ok) return null;
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) return null;
+      return res.json();
+    }
+
     async function loadExtraData() {
-      if (!product?._id) return;
-      try {
-        // Fetch reviews
-        const rateRes = await fetch(
-          `/api/ratings?targetType=product&targetId=${product._id}`
-        ).then((r) => r.json());
-        if (rateRes.success) {
-          if (rateRes.reviews && Array.isArray(rateRes.reviews)) {
-            setReviewsList(rateRes.reviews);
-          }
-          if (rateRes.rating) setCurrentRating(rateRes.rating);
-          if (rateRes.numRatings) setNumRatings(rateRes.numRatings);
-        }
+      const [rateResult, prodResult, offerResult] = await Promise.allSettled([
+        fetchJsonSafe(`/api/ratings?targetType=product&targetId=${encodeURIComponent(productId)}`),
+        fetchJsonSafe("/api/products"),
+        fetchJsonSafe("/api/offers"),
+      ]);
 
-        // Fetch similar dishes
-        const prodRes = await fetch("/api/products").then((r) => r.json());
-        if (prodRes.success && Array.isArray(prodRes.products)) {
-          const others = prodRes.products.filter((p) => p._id !== product._id);
-          // Prefer dishes from same category or same kitchen
-          const related = others.filter(
-            (p) =>
-              p.category === product.category ||
-              p.restaurant?._id === product.restaurant?._id
-          );
-          setSimilarProducts(related.length >= 3 ? related : others.slice(0, 10));
-        }
+      if (signal.aborted) return;
 
-        // Fetch active offers
-        fetch("/api/offers")
-          .then((r) => r.json())
-          .then((d) => {
-            if (d.success && Array.isArray(d.offers)) setOffers(d.offers);
-          })
-          .catch(() => {});
-      } catch (e) {
-        console.error("Failed to fetch product extras:", e);
+      if (rateResult.status === "fulfilled" && rateResult.value?.success) {
+        const rateRes = rateResult.value;
+        if (Array.isArray(rateRes.reviews)) {
+          setReviewsList(rateRes.reviews);
+        }
+        if (rateRes.rating) setCurrentRating(rateRes.rating);
+        if (rateRes.numRatings) setNumRatings(rateRes.numRatings);
+      } else if (rateResult.status === "rejected" && rateResult.reason?.name !== "AbortError") {
+        console.warn("Could not refresh dish reviews:", rateResult.reason?.message || rateResult.reason);
+      }
+
+      if (prodResult.status === "fulfilled" && prodResult.value?.success && Array.isArray(prodResult.value.products)) {
+        const others = prodResult.value.products.filter((p) => p._id !== productId);
+        // Prefer dishes from same category or same kitchen
+        const related = others.filter(
+          (p) =>
+            p.category === product.category ||
+            p.restaurant?._id === product.restaurant?._id
+        );
+        setSimilarProducts(related.length >= 3 ? related : others.slice(0, 10));
+      } else if (prodResult.status === "rejected" && prodResult.reason?.name !== "AbortError") {
+        console.warn("Could not load similar dishes:", prodResult.reason?.message || prodResult.reason);
+      }
+
+      if (offerResult.status === "fulfilled" && offerResult.value?.success && Array.isArray(offerResult.value.offers)) {
+        setOffers(offerResult.value.offers);
       }
     }
+
     loadExtraData();
-  }, [product]);
+    return () => controller.abort();
+  }, [product?._id, product?.category, product?.restaurant?._id]);
 
   const handleAddToCart = () => {
     if (!product.isAvailable) return;
@@ -624,7 +638,7 @@ export default function ProductDetailClient({ product }) {
         >
           Menu
         </Link>
-        {product.category && (
+        {product.category && product.category.trim().toLowerCase() !== (product.name || "").trim().toLowerCase() && (
           <>
             <ChevronRight size={12} className="shrink-0 opacity-60" />
             <Link
@@ -786,32 +800,16 @@ export default function ProductDetailClient({ product }) {
             </div>
           )}
 
-          {/* Safe & Hygiene Trust Badges Card */}
-          <div className="p-4 sm:p-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-3 text-xs text-[var(--text-muted)] shadow-2xs">
-            <div className="flex items-center gap-2.5">
+          {/* Compact Kitchen & Delivery Info Line */}
+          <div className="p-3.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)] shadow-2xs">
+            <span className="flex items-center gap-1.5 font-medium text-[var(--text-main)]">
               <ShieldCheck className="text-emerald-500 w-4 h-4 shrink-0" />
-              <span>
-                <strong className="text-[var(--text-main)]">100% Certified Kitchen</strong> with audited hygiene standards
-              </span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <Clock className="text-[var(--brand-accent)] w-4 h-4 shrink-0" />
-              <span>
-                Prepared fresh upon order in <strong className="text-[var(--text-main)]">{prepTime}</strong>
-              </span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <Truck className="text-blue-500 w-4 h-4 shrink-0" />
-              <span>Contactless tamper-proof sealed packaging</span>
-            </div>
-            <div className="pt-2 border-t border-[var(--border-color)] flex items-center justify-between text-[11px]">
-              <span className="font-bold text-[var(--brand-accent)] flex items-center gap-1">
-                <Award size={13} /> पेट Protocols Guarantee
-              </span>
-              <span className="text-[var(--text-muted)] font-medium">
-                Fresh food. Zero compromises.
-              </span>
-            </div>
+              Sealed, hygienic packaging
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Clock className="text-[var(--brand-accent)] w-3.5 h-3.5 shrink-0" />
+              Prep: <strong className="text-[var(--text-main)]">{prepTime}</strong>
+            </span>
           </div>
         </div>
 
@@ -1207,47 +1205,17 @@ export default function ProductDetailClient({ product }) {
             </div>
           )}
 
-          {/* Dish Specifications Grid */}
-          <div className="p-4 sm:p-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] space-y-3 shadow-2xs">
-            <h3 className="text-xs font-black uppercase tracking-wider text-[var(--text-main)]">
-              Dish Specifications & Highlights
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="flex justify-between py-2 border-b border-[var(--border-color)]">
-                <span className="text-[var(--text-muted)] font-medium">Diet Type</span>
-                <span className="font-bold capitalize text-[var(--text-main)]">
-                  {product.type || "Veg"}
-                </span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-[var(--border-color)]">
-                <span className="text-[var(--text-muted)] font-medium">Category</span>
-                <span className="font-bold text-[var(--text-main)]">
-                  {product.category || "General"}
-                </span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-[var(--border-color)]">
-                <span className="text-[var(--text-muted)] font-medium">Preparation Time</span>
-                <span className="font-bold text-[var(--text-main)]">{prepTime}</span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-[var(--border-color)]">
-                <span className="text-[var(--text-muted)] font-medium">Delivery Radius</span>
-                <span className="font-bold text-[var(--text-main)]">
-                  Up to {product.restaurant?.deliverySettings?.deliveryRadiusKm ?? 10} km
-                </span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-[var(--border-color)]">
-                <span className="text-[var(--text-muted)] font-medium">Portion / Serving</span>
-                <span className="font-bold text-[var(--text-main)]">
-                  {activePortionText || "Standard Serving"}
-                </span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-[var(--border-color)]">
-                <span className="text-[var(--text-muted)] font-medium">Kitchen Partner</span>
-                <span className="font-bold text-[var(--text-main)]">
-                  {product.restaurant?.name || "Local Kitchen"}
-                </span>
-              </div>
-            </div>
+          {/* Compact Delivery Radius Meta */}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)]">
+              <Truck size={13} className="text-[var(--brand-accent)]" />
+              Delivers up to <strong className="text-[var(--text-main)]">{product.restaurant?.deliverySettings?.deliveryRadiusKm ?? 10} km</strong>
+            </span>
+            {activePortionText && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)]">
+                Portion: <strong className="text-[var(--text-main)]">{activePortionText}</strong>
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -1257,14 +1225,11 @@ export default function ProductDetailClient({ product }) {
         <div className="flex items-center justify-between flex-wrap gap-4">
           <div>
             <h3 className="text-base sm:text-lg font-black uppercase tracking-wider text-[var(--text-main)] font-serif">
-              Ratings & Customer Reviews
+              Ratings & Reviews
             </h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              Audited customer ratings and dining feedback
-            </p>
           </div>
 
-          {/* Rate Product Trigger Button */}
+          {/* Rate Dish Trigger Button */}
           <button
             ref={triggerRef}
             type="button"
@@ -1272,7 +1237,7 @@ export default function ProductDetailClient({ product }) {
             className="px-4 py-2.5 rounded-2xl text-xs font-bold bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white shadow-xs transition flex items-center gap-1.5 cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)] focus:outline-hidden"
           >
             <Star size={13} className="fill-white" />
-            Rate Product
+            Rate Dish
           </button>
         </div>
 
@@ -1292,7 +1257,7 @@ export default function ProductDetailClient({ product }) {
             </div>
             <div className="text-xs text-[var(--text-muted)] font-medium mt-1">
               {numRatings > 0
-                ? `Based on ${numRatings} Ratings & ${reviewsList.length} Customer Reviews`
+                ? `Based on ${numRatings} ${numRatings === 1 ? "Rating" : "Ratings"}${reviewsList.length > 0 ? ` & ${reviewsList.length} ${reviewsList.length === 1 ? "Review" : "Reviews"}` : ""}`
                 : "No customer ratings or reviews yet"}
             </div>
           </div>
@@ -1442,9 +1407,9 @@ export default function ProductDetailClient({ product }) {
         </div>
       )}
 
-      {/* ── MOBILE STICKY BOTTOM ACTION BAR (< 768px) ─────────────── */}
+      {/* ── MOBILE STICKY BOTTOM ACTION BAR (< 768px, positioned cleanly above bottom nav) ── */}
       {!isRateModalOpen && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-color)] p-3 px-4 shadow-xl flex items-center justify-between gap-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="fixed bottom-[calc(64px+env(safe-area-inset-bottom))] left-0 right-0 z-[45] md:hidden bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-color)] p-3 px-4 shadow-xl flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider font-semibold truncate">
               {selectedVariant ? selectedVariant.name : activePortionText || "Price"}

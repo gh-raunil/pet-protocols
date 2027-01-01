@@ -142,11 +142,15 @@ export default function FilterDrawer({
     if (!products || products.length === 0) return 0;
     let list = [...products];
 
-    // Dietary preference
+    // Dietary preference (match canonical Product.type: "veg" | "non-veg", with legacy isVeg fallback)
     if (draftType === "veg") {
-      list = list.filter((p) => p.isVeg);
+      list = list.filter((p) =>
+        typeof p.type === "string" ? p.type.toLowerCase() === "veg" : Boolean(p.isVeg)
+      );
     } else if (draftType === "non-veg") {
-      list = list.filter((p) => !p.isVeg);
+      list = list.filter((p) =>
+        typeof p.type === "string" ? p.type.toLowerCase() === "non-veg" : !p.isVeg
+      );
     }
 
     // Category
@@ -272,11 +276,8 @@ export default function FilterDrawer({
                 id="filter-drawer-title"
                 className="text-base sm:text-lg font-black text-[var(--text-main)] tracking-tight leading-tight"
               >
-                Filters & Refinements
+                Filters
               </h2>
-              <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Customize your menu view
-              </p>
             </div>
           </div>
 
@@ -356,21 +357,25 @@ export default function FilterDrawer({
 
             {openSections.categories && (
               <div className="space-y-2.5">
-                {/* Search categories input */}
-                <div className="relative">
-                  <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
-                  <input
-                    type="text"
-                    placeholder="Search categories..."
-                    value={categorySearchQuery || ""}
-                    onChange={(e) => setCategorySearchQuery(e.target.value)}
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-[var(--bg-card)] dark:bg-[#131922] border border-[var(--border-color)] dark:border-stone-800 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] outline-none focus:border-orange-500 transition"
-                  />
-                </div>
+                {/* Search categories input (only helpful when many categories exist) */}
+                {categories.length > 10 && (
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
+                    <input
+                      type="text"
+                      placeholder="Search categories..."
+                      value={categorySearchQuery || ""}
+                      onChange={(e) => setCategorySearchQuery(e.target.value)}
+                      className="w-full h-10 pl-9 pr-3 rounded-xl bg-[var(--bg-card)] dark:bg-[#131922] border border-[var(--border-color)] dark:border-stone-800 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] outline-none focus:border-orange-500 transition"
+                    />
+                  </div>
+                )}
 
-                {/* 2-column Grid of category pills */}
+                {/* 2-column Grid of category pills (hide 0-count categories unless selected) */}
                 <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-0.5 custom-scrollbar">
-                  {filteredCategories.map((cat) => {
+                  {filteredCategories
+                    .filter((cat) => cat.id === "All" || draftCategory === cat.id || cat.count === undefined || cat.count > 0)
+                    .map((cat) => {
                     const isSelected = draftCategory === cat.id;
                     return (
                       <button

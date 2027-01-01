@@ -1334,55 +1334,23 @@ export default function CheckoutClient() {
         </div>
       )}
 
-      {/* ── HEADER & STEPPER ────────────────── */}
+      {/* ── HEADER ────────────────── */}
       <div className="mb-8">
         <div className="flex items-center gap-2 text-xs font-bold text-[var(--brand-accent)] uppercase tracking-wider mb-1.5">
-          <ShieldCheck size={16} /> Multi-Kitchen Secure Checkout
+          <ShieldCheck size={16} /> Secure Checkout
         </div>
         <h1 className="text-3xl sm:text-5xl font-serif font-black tracking-tight text-[var(--text-main)]">
-          Checkout & Confirmation
+          Checkout
         </h1>
         <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1.5">
-          Review fulfillment, delivery details, and complete your order • Fresh food. Zero compromises.
+          Review your delivery details and complete your order.
         </p>
-
-        {/* Mobile Compact Step Indicator */}
-        <div className="md:hidden flex items-center justify-between p-3.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] mt-4 shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <span className="w-6 h-6 rounded-full bg-[var(--brand-accent)] text-white font-mono font-bold text-xs flex items-center justify-center shadow-xs">
-              {orderType === "delivery" ? (address.street ? "3" : "2") : "2"}
-            </span>
-            <span className="text-xs font-bold text-[var(--text-main)]">
-              {orderType === "delivery" ? (address.street ? "Step 3 of 5 • Payment & Review" : "Step 2 of 5 • Delivery Details") : "Step 2 of 5 • Pickup Details"}
-            </span>
-          </div>
-          <span className="text-[10px] font-mono font-bold text-[var(--brand-accent)] uppercase tracking-wider bg-[var(--brand-accent)]/10 px-2 py-0.5 rounded-full border border-[var(--brand-accent)]/20">
-            Secure
-          </span>
-        </div>
-
-        {/* Desktop Stepper */}
-        <div className="mt-6 p-4.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] hidden md:flex items-center justify-between shadow-xs">
-          {steps.map((st, i) => (
-            <div key={st.num} className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-full bg-[var(--brand-accent)] text-white font-mono font-bold text-xs flex items-center justify-center shadow-xs">
-                {st.num}
-              </span>
-              <span className="text-xs font-bold text-[var(--text-main)]">
-                {st.label}
-              </span>
-              {i < steps.length - 1 && (
-                <div className="w-8 lg:w-16 h-0.5 bg-[var(--border-color)] ml-3" />
-              )}
-            </div>
-          ))}
-        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
         {/* LEFT: Fulfillment, Address & Payment */}
         <div className="lg:col-span-2 space-y-6">
-          <DeliveryPushPrompt className="mb-2" />
+          <DeliveryPushPrompt compact className="mb-2" />
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* Step 1: Fulfillment Type Selector */}
             <div className="bg-[var(--bg-card)] rounded-3xl p-6 border border-[var(--border-color)] shadow-xl space-y-4">
@@ -2082,7 +2050,7 @@ export default function CheckoutClient() {
                     </div>
                   </div>
                   <p className="text-xs text-[var(--text-muted)] mt-2">
-                    Fast instant checkout tested via standard Razorpay sandbox.
+                    Pay securely with UPI, Cards, Wallets, or NetBanking via Razorpay.
                   </p>
                 </div>
 
@@ -2522,7 +2490,7 @@ export default function CheckoutClient() {
                 <ShieldCheck size={14} className="text-emerald-500" />
                 <span>256-bit encrypted checkout</span>
               </div>
-              <p>Historical price snapshot is locked upon placement.</p>
+              <p>Final prices are locked once your order is placed.</p>
             </div>
 
             {isBuyNow ? (

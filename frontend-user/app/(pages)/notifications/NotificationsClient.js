@@ -104,18 +104,18 @@ export default function NotificationsClient() {
 
   const getTagColor = (type, priority) => {
     if (priority === "high") {
-      return "bg-rose-500/15 text-rose-500 border-rose-500/30";
+      return "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30";
     }
     switch (type) {
       case "promotion":
-        return "bg-emerald-500/15 text-emerald-500 border-emerald-500/30";
+        return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30";
       case "warning":
       case "important":
-        return "bg-amber-500/15 text-amber-500 border-amber-500/30";
+        return "bg-amber-500/15 text-amber-800 dark:text-amber-400 border-amber-500/30";
       case "maintenance":
-        return "bg-blue-500/15 text-blue-500 border-blue-500/30";
+        return "bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30";
       default:
-        return "bg-[var(--brand-accent)]/15 text-[var(--brand-accent)] border-[var(--brand-accent)]/30";
+        return "bg-[var(--brand-accent)]/15 text-orange-700 dark:text-orange-400 border-[var(--brand-accent)]/30";
     }
   };
 

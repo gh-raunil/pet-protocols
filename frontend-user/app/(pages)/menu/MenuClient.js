@@ -903,8 +903,8 @@ export default function MenuClient() {
             </div>
           )}
 
-          {/* 1. Curated Highlights Carousel: Shown only when browsing "All" with no specific search or heavy filters */}
-          {!searchFromUrl.trim() && selectedCategory === "All" && activeFiltersCount === 0 && (
+          {/* 1. Curated Highlights Carousel: Only show when catalog is large (> 12 dishes) to avoid duplicating small menus */}
+          {!searchFromUrl.trim() && selectedCategory === "All" && activeFiltersCount === 0 && displayedProducts.length > 12 && (
             <>
               {/* Recommended based on personal preferences */}
               {recommendedList.length > 0 && (
@@ -933,8 +933,8 @@ export default function MenuClient() {
           )}
 
           {/* 2. Main Responsive Grids */}
-          {selectedCategory !== "All" || searchFromUrl.trim() || activeFiltersCount > 0 ? (
-            /* Single composed responsive grid when category/search/filter is active */
+          {selectedCategory !== "All" || searchFromUrl.trim() || activeFiltersCount > 0 || displayedProducts.length <= 12 ? (
+            /* Single clean responsive grid when filtered or catalog is compact */
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4.5">
               {displayedProducts.map((product) => (
                 <ProductCard
@@ -946,7 +946,7 @@ export default function MenuClient() {
               ))}
             </div>
           ) : (
-            /* Categorized Sections when browsing all dishes */
+            /* Categorized Sections when browsing a large catalog */
             <div className="space-y-8 sm:space-y-10">
               {Object.entries(categorySections).map(([catName, catProducts]) => (
                 <section key={catName} className="space-y-3">
@@ -959,13 +959,15 @@ export default function MenuClient() {
                         {catProducts.length}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => updateFilters({ category: catName })}
-                      className="text-xs font-bold text-[var(--brand-accent)] hover:underline cursor-pointer"
-                    >
-                      Filter {catName} →
-                    </button>
+                    {catProducts.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => updateFilters({ category: catName })}
+                        className="text-xs font-bold text-[var(--brand-accent)] hover:underline cursor-pointer"
+                      >
+                        Filter {catName} →
+                      </button>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4.5">

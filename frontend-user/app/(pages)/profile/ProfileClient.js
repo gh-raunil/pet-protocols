@@ -502,12 +502,12 @@ export default function CustomerProfileClient() {
               Total Spent
             </span>
             <p className="text-xl sm:text-2xl font-black text-[var(--brand-accent)] mt-0.5 font-mono">
-              ₹{totalSpent}
+              ₹{Number(totalSpent || 0).toLocaleString("en-IN")}
             </p>
           </div>
           <div>
             <span className="text-[11px] text-[var(--text-muted)] uppercase font-bold block">
-              Wishlist Saved
+              Favorites
             </span>
             <p className="text-xl sm:text-2xl font-black text-rose-500 mt-0.5">
               {favorites.length}

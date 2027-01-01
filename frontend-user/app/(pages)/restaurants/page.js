@@ -3,7 +3,7 @@ import RestaurantsClient from "./RestaurantsClient";
 import { Loader2 } from "lucide-react";
 
 export const metadata = {
-  title: "Restaurants Near You | पेट Protocols",
+  title: "Restaurants Near You",
   description:
     "Discover top-rated partner restaurants and your favourite cuisines, all in one place on पेट Protocols.",
 };

@@ -106,35 +106,35 @@ const typeConfig = {
   success: {
     icon: CheckCircle2,
     badgeText: "Success",
-    badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-    iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-    borderAccent: "border-l-emerald-500",
+    badgeClass: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+    iconBg: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+    borderAccent: "border-l-emerald-600",
     glowColor: "rgba(16, 185, 129, 0.08)",
-    progressBar: "from-emerald-500 to-teal-400",
+    progressBar: "from-emerald-600 to-teal-500",
   },
   error: {
     icon: AlertCircle,
     badgeText: "Error",
-    badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
-    iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
-    borderAccent: "border-l-rose-500",
+    badgeClass: "bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25",
+    iconBg: "bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25",
+    borderAccent: "border-l-rose-600",
     glowColor: "rgba(244, 63, 94, 0.08)",
-    progressBar: "from-rose-500 to-red-400",
+    progressBar: "from-rose-600 to-red-500",
   },
   warning: {
     icon: AlertTriangle,
     badgeText: "Warning",
-    badgeClass: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
-    iconBg: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
-    borderAccent: "border-l-amber-500",
+    badgeClass: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30",
+    iconBg: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30",
+    borderAccent: "border-l-amber-600",
     glowColor: "rgba(245, 158, 11, 0.08)",
-    progressBar: "from-amber-500 to-orange-400",
+    progressBar: "from-amber-600 to-orange-500",
   },
   loading: {
     icon: Loader2,
     badgeText: "Loading",
-    badgeClass: "bg-[var(--brand-accent)]/10 text-[var(--brand-accent)] border-[var(--brand-accent)]/20",
-    iconBg: "bg-[var(--brand-accent)]/10 text-[var(--brand-accent)] border-[var(--brand-accent)]/20",
+    badgeClass: "bg-[var(--brand-accent)]/12 text-orange-700 dark:text-orange-300 border-[var(--brand-accent)]/25",
+    iconBg: "bg-[var(--brand-accent)]/12 text-orange-700 dark:text-orange-300 border-[var(--brand-accent)]/25",
     borderAccent: "border-l-[var(--brand-accent)]",
     glowColor: "rgba(234, 88, 12, 0.08)",
     progressBar: "from-[var(--brand-accent)] to-amber-500",
@@ -143,11 +143,11 @@ const typeConfig = {
   info: {
     icon: Info,
     badgeText: "Info",
-    badgeClass: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
-    iconBg: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
-    borderAccent: "border-l-sky-500",
+    badgeClass: "bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/25",
+    iconBg: "bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/25",
+    borderAccent: "border-l-sky-600",
     glowColor: "rgba(14, 165, 233, 0.08)",
-    progressBar: "from-sky-500 to-cyan-400",
+    progressBar: "from-sky-600 to-cyan-500",
   },
 };
 
@@ -206,12 +206,15 @@ export function ToastProvider({ children }) {
   );
 
   useEffect(() => {
-    globalToastHandler = (type, content, opts) => {
+    globalToastHandler = (type, content, opts = {}) => {
+      const id = opts.id || Math.random().toString(36).substring(2, 9);
       setTimeout(() => {
-        addToast(type, content, opts);
+        addToast(type, content, { ...opts, id });
       }, 0);
+      return id;
     };
     globalToastHandler.remove = (id) => {
+      if (!id) return;
       setTimeout(() => {
         removeToast(id, "fade");
       }, 0);
@@ -225,8 +228,8 @@ export function ToastProvider({ children }) {
     <ToastContext.Provider value={toast}>
       <style>{`
         @keyframes richToastProgress {
-          from { width: 100%; }
-          to { width: 0%; }
+          from { transform: scaleX(1); }
+          to { transform: scaleX(0); }
         }
         @keyframes richToastIndeterminate {
           0% { transform: translateX(-100%); }
@@ -464,7 +467,7 @@ function SwipeableToastItem({ toast, onDismiss }) {
       {duration > 0 && toast.type !== "loading" ? (
         <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--border-color)]/30 overflow-hidden">
           <div
-            className={`rich-toast-progress h-full bg-gradient-to-r ${cfg.progressBar}`}
+            className={`rich-toast-progress h-full w-full origin-left bg-gradient-to-r ${cfg.progressBar}`}
             style={{
               animation: `richToastProgress ${duration}ms linear forwards`,
               animationPlayState: isHovered || isDragging ? "paused" : "running",

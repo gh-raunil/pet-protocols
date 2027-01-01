@@ -336,7 +336,7 @@ export default function AuthSplitScreen({ initialTab = "signin" }) {
   };
 
   return (
-    <main className="min-h-screen w-full bg-[var(--bg-main)] text-[var(--text-main)] transition-colors grid grid-cols-1 lg:grid-cols-12 overflow-x-hidden pt-20 sm:pt-24 lg:pt-24">
+    <main className="min-h-screen w-full bg-[var(--bg-main)] text-[var(--text-main)] transition-colors grid grid-cols-1 lg:grid-cols-12 overflow-x-hidden">
       {/* ═══════════════════════════════════════════════════════════════
           LEFT COLUMN: BRANDED FOOD-PHOTOGRAPHY EXPERIENCE (DESKTOP)
           ═══════════════════════════════════════════════════════════════ */}
@@ -388,38 +388,33 @@ export default function AuthSplitScreen({ initialTab = "signin" }) {
         </div>
 
         {/* Center / Bottom Value Narrative */}
-        <div className="relative z-10 space-y-6 my-auto pt-16 pb-8 max-w-lg">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[var(--brand-accent)]/15 border border-[var(--brand-accent)]/30 text-[var(--brand-accent)] text-xs font-bold uppercase tracking-wider backdrop-blur-md">
-            <Sparkles size={13} />
-            <span>Curated Culinary Standards</span>
-          </div>
-
+        <div className="relative z-10 space-y-5 my-auto pt-12 pb-6 max-w-lg">
           <h1 className="text-3xl xl:text-4xl 2xl:text-5xl font-black text-white tracking-tight leading-tight">
-            Exceptional meals, crafted fresh for you and your pets.
+            Freshly prepared meals, delivered hot to your doorstep.
           </h1>
 
           <p className="text-sm xl:text-base text-zinc-300 font-normal leading-relaxed">
-            Experience cloud kitchen dining with transparent ingredient sourcing, lightning-fast doorstep delivery, and zero compromises on taste or hygiene.
+            Order from trusted local kitchens with transparent pricing, hygienic packaging, and real-time delivery tracking.
           </p>
 
           {/* Genuine Feature Badges */}
-          <div className="grid grid-cols-3 gap-3 pt-4">
+          <div className="grid grid-cols-3 gap-3 pt-2">
             <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-md space-y-1">
               <Zap size={18} className="text-[var(--brand-accent)]" />
               <div className="text-xs font-bold text-white">Fast Dispatch</div>
-              <div className="text-[10px] text-zinc-400">Order-to-kitchen link</div>
+              <div className="text-[10px] text-zinc-400">Direct kitchen link</div>
             </div>
 
             <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-md space-y-1">
               <ShieldCheck size={18} className="text-emerald-400" />
-              <div className="text-xs font-bold text-white">Zero Compromise</div>
-              <div className="text-[10px] text-zinc-400">Verified clean prep</div>
+              <div className="text-xs font-bold text-white">Hygienic Prep</div>
+              <div className="text-[10px] text-zinc-400">Sealed packaging</div>
             </div>
 
             <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-md space-y-1">
               <MapPin size={18} className="text-amber-400" />
               <div className="text-xs font-bold text-white">Live Tracking</div>
-              <div className="text-[10px] text-zinc-400">Pinpoint GPS updates</div>
+              <div className="text-[10px] text-zinc-400">Real-time updates</div>
             </div>
           </div>
         </div>
@@ -751,19 +746,19 @@ export default function AuthSplitScreen({ initialTab = "signin" }) {
 
                       {/* Criteria Checklist */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px]">
-                        <div className={`flex items-center gap-1.5 ${hasMinLength ? "text-emerald-500 font-semibold" : "text-[var(--text-muted)]"}`}>
+                        <div className={`flex items-center gap-1.5 ${hasMinLength ? "text-emerald-700 dark:text-emerald-400 font-semibold" : "text-[var(--text-muted)]"}`}>
                           {hasMinLength ? <Check size={12} /> : <span className="w-3 h-3 rounded-full border border-[var(--border-color)] inline-block" />}
                           <span>8+ characters</span>
                         </div>
-                        <div className={`flex items-center gap-1.5 ${hasLetter ? "text-emerald-500 font-semibold" : "text-[var(--text-muted)]"}`}>
+                        <div className={`flex items-center gap-1.5 ${hasLetter ? "text-emerald-700 dark:text-emerald-400 font-semibold" : "text-[var(--text-muted)]"}`}>
                           {hasLetter ? <Check size={12} /> : <span className="w-3 h-3 rounded-full border border-[var(--border-color)] inline-block" />}
                           <span>At least 1 letter</span>
                         </div>
-                        <div className={`flex items-center gap-1.5 ${hasNumberOrSymbol ? "text-emerald-500 font-semibold" : "text-[var(--text-muted)]"}`}>
+                        <div className={`flex items-center gap-1.5 ${hasNumberOrSymbol ? "text-emerald-700 dark:text-emerald-400 font-semibold" : "text-[var(--text-muted)]"}`}>
                           {hasNumberOrSymbol ? <Check size={12} /> : <span className="w-3 h-3 rounded-full border border-[var(--border-color)] inline-block" />}
                           <span>1 number or symbol</span>
                         </div>
-                        <div className={`flex items-center gap-1.5 ${isWithinMax ? "text-emerald-500 font-semibold" : "text-rose-500 font-semibold"}`}>
+                        <div className={`flex items-center gap-1.5 ${isWithinMax ? "text-emerald-700 dark:text-emerald-400 font-semibold" : "text-rose-700 dark:text-rose-400 font-semibold"}`}>
                           {isWithinMax ? <Check size={12} /> : <X size={12} />}
                           <span>Under 72 bytes ({byteLength}/72)</span>
                         </div>

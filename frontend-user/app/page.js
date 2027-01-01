@@ -71,47 +71,39 @@ export default function CustomerHomePage() {
           <div className="w-full">
             <SearchBar
               variant="mobile-inline"
-              placeholder="Search for dishes, cuisines, restaurants..."
+              placeholder="Search dishes..."
             />
           </div>
         </div>
 
-        {/* ── RESPONSIVE COMPOSITION (Desktop: Two-Column Split matching reference image; Mobile: Clean Stack) ── */}
+        {/* ── TOP ROW: Hero (Left 8 cols) + Offers & Top Restaurants (Right 4 cols) ── */}
         <div className="lg:grid lg:grid-cols-12 lg:gap-6 xl:gap-8 items-start space-y-6 lg:space-y-0">
-          
-          {/* ════════ LEFT / MAIN COLUMN (Desktop: 8 cols, Mobile: Full) ════════ */}
+          {/* LEFT / MAIN: Hero + Categories */}
           <div className="lg:col-span-8 xl:col-span-8 space-y-6 sm:space-y-7 min-w-0">
-            {/* 1. Main Hero Section */}
             <HeroCard />
-
-            {/* 2. Explore Food Categories */}
             <CategoryShortcuts categories={categories} />
-
-            {/* 3. Popular Dishes Grid */}
-            <PopularDishesSection
-              products={products}
-              loading={loading}
-            />
           </div>
 
-          {/* ════════ RIGHT / SIDEBAR COLUMN (Desktop: 4 cols, Mobile: Lower Stack) ════════ */}
+          {/* RIGHT / SIDEBAR: Offers + Top Restaurants */}
           <div className="lg:col-span-4 xl:col-span-4 space-y-5 sm:space-y-6 min-w-0">
-            {/* 1. Ongoing Offers Carousel (Single visible offer at a time or clean empty state) */}
             <SpecialOffersCard offers={offers} />
-
-            {/* 2. Top Partner Restaurants Discovery */}
             <div id="restaurants">
               <TopRestaurantsCard
                 restaurants={restaurants}
                 loading={loading}
               />
             </div>
-
-            {/* 3. Dismissible App Installation Card */}
-            <AppInstallCard />
           </div>
-
         </div>
+
+        {/* ── FULL-WIDTH POPULAR DISHES (No dead right column!) ── */}
+        <PopularDishesSection
+          products={products}
+          loading={loading}
+        />
+
+        {/* ── DISMISSIBLE APP INSTALL CARD ── */}
+        <AppInstallCard />
 
       </div>
     </main>

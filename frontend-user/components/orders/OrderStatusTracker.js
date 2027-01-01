@@ -309,14 +309,14 @@ export default function OrderStatusTracker({
   if (isCancelled || isFailed) {
     return (
       <div className="w-full space-y-4">
-        <div className="w-full bg-rose-500/10 border border-rose-500/25 rounded-3xl p-6 sm:p-7 text-rose-500 shadow-lg">
+        <div className="w-full bg-rose-500/10 border border-rose-500/25 rounded-3xl p-6 sm:p-7 text-rose-700 dark:text-rose-400 shadow-lg">
           <div className="flex items-start gap-4">
             <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
               {isCancelled ? <XCircle size={24} /> : <AlertTriangle size={24} />}
             </div>
             <div className="space-y-1.5 flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="inline-block text-xs font-black uppercase tracking-wider bg-rose-500/20 text-rose-500 px-3 py-1 rounded-full border border-rose-500/30">
+                <span className="inline-block text-xs font-black uppercase tracking-wider bg-rose-500/20 text-rose-800 dark:text-rose-300 px-3 py-1 rounded-full border border-rose-500/30">
                   {isTimeoutCancellation
                     ? "Kitchen Response Cutoff Exceeded"
                     : isCancelled
@@ -541,7 +541,7 @@ export default function OrderStatusTracker({
                     <button
                       type="button"
                       onClick={fetchHandoverOtp}
-                      className="py-2 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-bold transition hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer min-h-[40px]"
+                      className="py-2 px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-bold transition hover:bg-emerald-800 flex items-center gap-1.5 cursor-pointer min-h-[40px]"
                     >
                       <RefreshCw size={12} />
                       <span>Generate Code</span>
@@ -767,7 +767,7 @@ export default function OrderStatusTracker({
                       </span>
                     )}
                     {!stepTime && isCompleted && (
-                      <span className="text-[10px] font-bold text-emerald-500">
+                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
                         Completed ✓
                       </span>
                     )}

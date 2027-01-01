@@ -26,6 +26,9 @@ import OrderStatusTracker from "@/components/orders/OrderStatusTracker";
 import LiveDeliveryMap from "@/components/orders/LiveDeliveryMap";
 import DeliveryPushPrompt from "@/components/notifications/DeliveryPushPrompt";
 import FeedbackModal from "@/components/feedback/FeedbackModal";
+import OrderPackingDeliveryAnimation, {
+  ReplayAnimationButton,
+} from "@/components/orders/OrderPackingDeliveryAnimation";
 import { toast } from "@/components/ui/ToastProvider";
 
 const FALLBACK_IMAGE = "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500";
@@ -227,6 +230,8 @@ export default function OrderConfirmationClient() {
   const [isAuthError, setIsAuthError] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [shouldCelebrate, setShouldCelebrate] = useState(false);
+  const [showSequence, setShowSequence] = useState(false);
+  const [sequenceKey, setSequenceKey] = useState(0);
 
   // Cancellation Modal state (Preserved for compatibility)
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -423,11 +428,19 @@ export default function OrderConfirmationClient() {
                 typeof window !== "undefined" &&
                 sessionStorage.getItem(`pet_protocols_celebrated_${targetKey}`);
 
+              const prefersReducedMotion =
+                typeof window !== "undefined" &&
+                window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
               if (!alreadyCelebrated) {
                 try {
                   sessionStorage.setItem(`pet_protocols_celebrated_${targetKey}`, "true");
                 } catch (e) {}
-                setShouldCelebrate(true);
+                if (!prefersReducedMotion) {
+                  setShowSequence(true);
+                } else {
+                  setShouldCelebrate(true);
+                }
               }
             }
           } else {
@@ -448,6 +461,17 @@ export default function OrderConfirmationClient() {
     },
     [orderIdParam, guestToken]
   );
+
+  const handleSequenceComplete = useCallback(() => {
+    setShowSequence(false);
+    setShouldCelebrate(true);
+  }, []);
+
+  const handleReplayAnimation = useCallback(() => {
+    setShouldCelebrate(false);
+    setSequenceKey((k) => k + 1);
+    setShowSequence(true);
+  }, []);
 
   useEffect(() => {
     fetchOrder(false);
@@ -663,7 +687,7 @@ export default function OrderConfirmationClient() {
   };
 
   return (
-    <main className="min-h-screen bg-[#FAF7F2] dark:bg-[#0B1117] flex items-center justify-center p-4 sm:p-6 transition-colors">
+    <main className="min-h-screen bg-[#FAF7F2] dark:bg-[#0B1117] flex items-center justify-center pt-24 sm:pt-28 pb-10 px-4 sm:px-6 transition-colors">
       {/* ── Scoped Keyframe Animations ─────────────────────────── */}
       <style jsx global>{`
         @keyframes orderCardEntrance {
@@ -738,26 +762,26 @@ export default function OrderConfirmationClient() {
         }
 
         .animate-badge-pop {
-          animation: checkmarkBadgePop 500ms cubic-bezier(0.34, 1.56, 0.64, 1) 200ms both,
-            badgeSuccessPulse 900ms ease-out 750ms both;
+          animation: checkmarkBadgePop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) 0ms both,
+            badgeSuccessPulse 900ms ease-out 420ms both;
         }
 
         .animate-checkmark-draw {
           stroke-dasharray: 48;
           stroke-dashoffset: 48;
-          animation: checkmarkStrokeDraw 450ms cubic-bezier(0.65, 0, 0.45, 1) 400ms forwards;
+          animation: checkmarkStrokeDraw 360ms cubic-bezier(0.65, 0, 0.45, 1) 120ms forwards;
         }
 
         .animate-content-title {
-          animation: contentFadeSlideUp 500ms cubic-bezier(0.16, 1, 0.3, 1) 320ms both;
+          animation: contentFadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 0ms both;
         }
 
         .animate-content-illustration {
-          animation: contentFadeSlideUp 550ms cubic-bezier(0.16, 1, 0.3, 1) 450ms both;
+          animation: contentFadeSlideUp 360ms cubic-bezier(0.16, 1, 0.3, 1) 40ms both;
         }
 
         .animate-content-buttons {
-          animation: contentFadeSlideUp 500ms cubic-bezier(0.16, 1, 0.3, 1) 580ms both;
+          animation: contentFadeSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -775,67 +799,104 @@ export default function OrderConfirmationClient() {
         }
       `}</style>
 
-      {/* ── SOLE ORDER CONFIRMED CARD (Matching Visual Reference) ─────────────────────────── */}
+      {/* ── SOLE ORDER CONFIRMED CARD (Animated Sequence → Green Tick Confirmation) ─── */}
       <div className="w-full max-w-sm sm:max-w-md bg-white dark:bg-stone-900 rounded-[36px] sm:rounded-[40px] p-6 sm:p-8 border border-stone-200/70 dark:border-stone-800 shadow-2xl shadow-stone-200/50 dark:shadow-none text-center flex flex-col items-center relative overflow-hidden animate-order-card">
-        {/* Confetti celebration canvas radiating outward */}
-        <ConfettiCelebrationCanvas active={shouldCelebrate} />
+        {showSequence ? (
+          <div className="w-full py-2">
+            <OrderPackingDeliveryAnimation
+              key={sequenceKey}
+              items={order.items || []}
+              onComplete={handleSequenceComplete}
+              onSkip={handleSequenceComplete}
+            />
+            <p className="text-xs text-stone-400 dark:text-stone-500 mt-3 font-mono">
+              Order #{displayOrderCode}
+            </p>
+            <div className="w-full space-y-2.5 pt-5">
+              <Link
+                href={trackOrderUrl}
+                className="w-full py-3.5 px-6 rounded-full bg-[#f97316] hover:bg-[#ea580c] text-white font-bold text-sm shadow-lg shadow-orange-500/20 transition-all duration-200 active:scale-98 cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Clock size={16} />
+                <span>Track Order</span>
+              </Link>
+              <Link
+                href="/"
+                className="w-full py-3 px-6 rounded-full bg-stone-50 dark:bg-stone-800/80 hover:bg-stone-100 dark:hover:bg-stone-700 text-[#211F1D] dark:text-stone-200 border border-stone-200 dark:border-stone-700 font-bold text-xs sm:text-sm transition-all duration-200 active:scale-98 text-center block"
+              >
+                Back to Home
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Replay animation button */}
+            <ReplayAnimationButton onClick={handleReplayAnimation} />
 
-        {/* Phase 2: Soft Mint Green Circle with Emerald Check */}
-        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#E2F7E9] dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-5 shadow-xs animate-badge-pop">
-          <svg
-            className="w-10 h-10 sm:w-12 sm:h-12 text-emerald-600 dark:text-emerald-400 animate-checkmark-draw"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <polyline points="20 6 9 17 4 12" />
-          </svg>
-        </div>
+            {/* Confetti celebration canvas radiating outward */}
+            <ConfettiCelebrationCanvas active={shouldCelebrate} />
 
-        {/* Phase 4: Heading */}
-        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#211F1D] dark:text-white animate-content-title">
-          Order Confirmed!
-        </h1>
+            {/* Phase 2: Soft Mint Green Circle with Emerald Check */}
+            <div
+              key={`tick-${sequenceKey}`}
+              className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#E2F7E9] dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-4 shadow-xs animate-badge-pop"
+            >
+              <svg
+                className="w-10 h-10 sm:w-12 sm:h-12 text-emerald-600 dark:text-emerald-400 animate-checkmark-draw"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </div>
 
-        {/* Phase 4: Subtitle with Dynamic Order Number */}
-        <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-2 leading-relaxed animate-content-title">
-          Your order <span className="font-extrabold text-[#211F1D] dark:text-white font-mono">#{displayOrderCode}</span>
-          <br />
-          has been placed successfully.
-        </p>
+            {/* Phase 4: Heading */}
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#211F1D] dark:text-white animate-content-title">
+              Order Confirmed!
+            </h1>
 
-        {/* Phase 4: Center Food Delivery Scooter Illustration */}
-        <div className="relative w-full max-w-[280px] sm:max-w-[320px] my-4 flex items-center justify-center animate-content-illustration">
-          <Image
-            src="/Delivery_Boy_Logo/Scooter_Delivery_Rider.png"
-            alt="Delivery on the way"
-            width={320}
-            height={213}
-            className="w-full h-auto object-contain select-none pointer-events-none"
-            priority
-          />
-        </div>
+            {/* Phase 4: Subtitle with Dynamic Order Number */}
+            <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-2 leading-relaxed animate-content-title">
+              Your order <span className="font-extrabold text-[#211F1D] dark:text-white font-mono">#{displayOrderCode}</span>
+              <br />
+              has been placed successfully.
+            </p>
 
-        {/* Phase 4: Action Buttons (Track Order navigates directly to new tracking page) */}
-        <div className="w-full space-y-3 pt-2 animate-content-buttons">
-          <Link
-            href={trackOrderUrl}
-            className="w-full py-4 px-6 rounded-full bg-[#f97316] hover:bg-[#ea580c] text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-500/25 transition-all duration-200 active:scale-98 cursor-pointer flex items-center justify-center gap-2"
-          >
-            <Clock size={16} />
-            <span>Track Order</span>
-          </Link>
+            {/* Phase 4: Center Food Delivery Scooter Illustration (exact boy/bike + main logo on box) */}
+            <div className="relative w-full max-w-[260px] sm:max-w-[300px] my-3 flex items-center justify-center animate-content-illustration">
+              <Image
+                src="/Delivery_Boy_Logo/Scooter_Delivery_Rider_logo.png"
+                alt="Delivery on the way"
+                width={320}
+                height={213}
+                className="w-full h-auto object-contain select-none pointer-events-none"
+                priority
+              />
+            </div>
 
-          <Link
-            href="/"
-            className="w-full py-3.5 px-6 rounded-full bg-stone-50 dark:bg-stone-800/80 hover:bg-stone-100 dark:hover:bg-stone-700 text-[#211F1D] dark:text-stone-200 border border-stone-200 dark:border-stone-700 font-bold text-sm transition-all duration-200 active:scale-98 text-center block"
-          >
-            Back to Home
-          </Link>
-        </div>
+            {/* Phase 4: Action Buttons (Track Order navigates directly to new tracking page) */}
+            <div className="w-full space-y-2.5 pt-2 animate-content-buttons">
+              <Link
+                href={trackOrderUrl}
+                className="w-full py-3.5 px-6 rounded-full bg-[#f97316] hover:bg-[#ea580c] text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-500/25 transition-all duration-200 active:scale-98 cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Clock size={16} />
+                <span>Track Order</span>
+              </Link>
+
+              <Link
+                href="/"
+                className="w-full py-3 px-6 rounded-full bg-stone-50 dark:bg-stone-800/80 hover:bg-stone-100 dark:hover:bg-stone-700 text-[#211F1D] dark:text-stone-200 border border-stone-200 dark:border-stone-700 font-bold text-sm transition-all duration-200 active:scale-98 text-center block"
+              >
+                Back to Home
+              </Link>
+            </div>
+          </>
+        )}
       </div>
 
       {/* ── Preserved Auxiliary Contracts for Automation Verification ─────────────────── */}

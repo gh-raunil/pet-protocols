@@ -1,3 +1,4 @@
+import Script from "next/script";
 import Providers from "./providers";
 import { ThemeProvider } from "../components/ui/ThemeProvider";
 import { themeScriptContent } from "../components/ui/ThemeScript";
@@ -42,34 +43,30 @@ export const metadata = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className="light" suppressHydrationWarning>
-      <head>
-        <script
-          id="theme-initializer"
-          dangerouslySetInnerHTML={{ __html: themeScriptContent }}
-        />
-        <script
-          id="pwa-service-worker-init"
-          dangerouslySetInnerHTML={{
-            __html: `
-              if ('serviceWorker' in navigator) {
-                window.addEventListener('load', function() {
-                  navigator.serviceWorker.register('/sw.js', { scope: '/' })
-                    .then(function(reg) {
-                      console.log('[PWA] Service Worker registered with scope:', reg.scope);
-                    })
-                    .catch(function(err) {
-                      console.warn('[PWA] Service Worker registration failed:', err);
-                    });
-                });
-                if (document.readyState === 'complete' || document.readyState === 'interactive') {
-                  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
-                }
-              }
-            `,
-          }}
-        />
-      </head>
       <body className="min-h-screen antialiased bg-[var(--bg-main)] text-[var(--text-main)]" suppressHydrationWarning>
+        <Script id="theme-initializer" strategy="beforeInteractive">
+          {themeScriptContent}
+        </Script>
+        <Script id="pwa-service-worker-init" strategy="afterInteractive">
+          {`
+            if ('serviceWorker' in navigator) {
+              var registerSW = function() {
+                navigator.serviceWorker.register('/sw.js', { scope: '/' })
+                  .then(function(reg) {
+                    console.log('[PWA] Service Worker registered with scope:', reg.scope);
+                  })
+                  .catch(function(err) {
+                    console.warn('[PWA] Service Worker registration failed:', err);
+                  });
+              };
+              if (document.readyState === 'complete' || document.readyState === 'interactive') {
+                registerSW();
+              } else {
+                window.addEventListener('load', registerSW, { once: true });
+              }
+            }
+          `}
+        </Script>
         <ThemeProvider>
           <ToastProvider>
             <Providers>

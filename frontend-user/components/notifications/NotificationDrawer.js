@@ -166,8 +166,13 @@ export default function NotificationDrawer() {
 
       {/* Drawer Panel — Big screen / computer optimized (480px width) */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-hidden={!isOpen}
+        inert={!isOpen}
+        aria-label="Notifications and Updates"
         className={`fixed top-0 right-0 h-[100dvh] w-full sm:w-[460px] md:w-[480px] bg-[var(--bg-main)] text-[var(--text-main)] border-l border-[var(--border-color)] z-[90] flex flex-col shadow-2xl transition-transform duration-300 ease-in-out font-jakarta select-none ${
-          isOpen ? "translate-x-0" : "translate-x-full"
+          isOpen ? "translate-x-0 visible" : "translate-x-full invisible"
         }`}
       >
         {/* Drawer Header — Clean Light / Dark Theme Adaptive */}

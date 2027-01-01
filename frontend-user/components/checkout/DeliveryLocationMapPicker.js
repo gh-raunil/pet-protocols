@@ -305,19 +305,24 @@ export default function DeliveryLocationMapPicker({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl bg-[var(--bg-card,#141518)] border border-[var(--border-color,rgba(255,255,255,0.1))] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pin Delivery Location on Map"
+      className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm animate-[fadeIn_0.2s_ease-out]"
+    >
+      <div className="relative w-full max-w-2xl bg-[var(--bg-card)] border border-[var(--border-color)] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Modal Header */}
-        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-[var(--border-color,rgba(255,255,255,0.1))] bg-[var(--bg-main,#0D0E10)]">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-[var(--border-color)] bg-[var(--bg-main)]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0">
               <MapPin size={20} />
             </div>
-            <div>
-              <h3 className="text-base sm:text-lg font-black text-white leading-tight">
+            <div className="min-w-0">
+              <h3 className="text-base sm:text-lg font-black text-[var(--text-main)] leading-tight truncate">
                 Pin Delivery Location on Map
               </h3>
-              <p className="text-[11px] sm:text-xs text-stone-400 mt-0.5">
+              <p className="text-[11px] sm:text-xs text-[var(--text-muted)] mt-0.5">
                 Drag the map or click &quot;Use My GPS&quot; to place your exact doorstep pin
               </p>
             </div>
@@ -325,14 +330,15 @@ export default function DeliveryLocationMapPicker({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/10 text-stone-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+            aria-label="Close map picker"
+            className="min-w-[36px] min-h-[36px] rounded-xl bg-[var(--bg-sub)] hover:bg-[var(--bg-card-hover)] border border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center justify-center transition cursor-pointer shrink-0"
           >
             <X size={16} />
           </button>
         </div>
 
         {/* Map Container with Center Pin Overlay */}
-        <div className="relative w-full h-[360px] sm:h-[420px] bg-stone-900 overflow-hidden">
+        <div className="relative w-full h-[45dvh] min-h-[240px] max-h-[420px] bg-[var(--bg-sub)] overflow-hidden">
           <div ref={containerRef} className="w-full h-full" />
 
           {/* Fixed Center Pin Overlay (Point 5: Marked doorstep pin with exact 50% anchor) */}
@@ -465,15 +471,15 @@ export default function DeliveryLocationMapPicker({
 
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-between p-3.5 sm:p-4 bg-[var(--bg-main,#0D0E10)] border-t border-[var(--border-color,rgba(255,255,255,0.1))] flex-wrap gap-2">
+        <div className="flex items-center justify-between p-3.5 sm:p-4 bg-[var(--bg-main)] border-t border-[var(--border-color)] flex-wrap gap-2">
           <div className="flex items-center gap-2 flex-wrap">
             {selectedCoords ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30">
+                <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-pulse" />
                 <span>Doorstep Location Pinned</span>
               </span>
             ) : (
-              <span className="text-xs text-stone-500 italic">Tap or move map to pin location</span>
+              <span className="text-xs text-[var(--text-muted)] italic">Tap or move map to pin location</span>
             )}
           </div>
 
@@ -481,7 +487,7 @@ export default function DeliveryLocationMapPicker({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-white/10 text-xs font-bold text-stone-300 hover:bg-white/5 transition cursor-pointer"
+              className="px-4 py-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-xs font-bold text-[var(--text-main)] hover:bg-[var(--bg-sub)] transition cursor-pointer"
             >
               Cancel
             </button>
@@ -489,7 +495,7 @@ export default function DeliveryLocationMapPicker({
               type="button"
               onClick={handleConfirm}
               disabled={!selectedCoords}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider transition shadow-lg shadow-emerald-600/20 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider transition shadow-md cursor-pointer"
             >
               <Check size={14} />
               <span>Confirm Location Pin</span>

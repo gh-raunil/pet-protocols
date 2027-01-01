@@ -285,7 +285,7 @@ export default function FeedbackModal({
               <div className="p-4 rounded-2xl bg-[var(--bg-sub)] border border-[var(--border-color)] space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[var(--text-muted)]">Overall Rating</span>
-                  <div className="flex items-center gap-1 text-amber-400 font-bold font-mono">
+                  <div className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-bold font-mono">
                     {[1, 2, 3, 4, 5].map((star) => (
                       <Star
                         key={star}
@@ -337,7 +337,7 @@ export default function FeedbackModal({
 
                 <div className="flex items-center gap-2 pt-1 text-[11px] text-[var(--text-muted)]">
                   {existingFeedback.isAnonymous ? (
-                    <span className="flex items-center gap-1 text-emerald-500 font-medium">
+                    <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                       <ShieldCheck size={13} /> Posted Anonymously
                     </span>
                   ) : (
@@ -350,14 +350,14 @@ export default function FeedbackModal({
               {existingFeedback.complaint?.hasComplaint && (
                 <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-amber-500 flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-amber-800 dark:text-amber-400 flex items-center gap-1.5">
                       <AlertTriangle size={14} /> Logged Complaint: {existingFeedback.complaint.category?.replace(/_/g, " ")}
                     </span>
                     <span
                       className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
                         existingFeedback.complaint.status === "resolved"
-                          ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
-                          : "bg-amber-500/15 text-amber-500 border-amber-500/30"
+                          ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30"
+                          : "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30"
                       }`}
                     >
                       {existingFeedback.complaint.status?.replace("_", " ")}
@@ -369,7 +369,7 @@ export default function FeedbackModal({
                     </p>
                   )}
                   {existingFeedback.complaint.resolutionNotes && (
-                    <p className="text-xs text-emerald-500 font-medium pt-1 border-t border-amber-500/20">
+                    <p className="text-xs text-emerald-800 dark:text-emerald-300 font-medium pt-1 border-t border-amber-500/20">
                       Kitchen Resolution: {existingFeedback.complaint.resolutionNotes}
                     </p>
                   )}

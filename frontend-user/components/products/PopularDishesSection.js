@@ -30,6 +30,7 @@ export default function PopularDishesSection({ products = [], loading = false })
   const router = useRouter();
   const { addItem } = useCartStore();
   const favorites = useFavoritesStore((s) => s.favorites);
+  const isFavorite = useFavoritesStore((s) => s.isFavorite);
   const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
 
   const handleAddToCart = (e, product) => {
@@ -66,12 +67,12 @@ export default function PopularDishesSection({ products = [], loading = false })
   const handleToggleFav = (e, product) => {
     e.preventDefault();
     e.stopPropagation();
+    const wasFav = isFavorite(product._id);
     toggleFavorite(product);
-    const fav = isFavorite(product._id);
-    if (!fav) {
+    if (!wasFav) {
       toast.info(`Added ${product.name} to favorites`);
     } else {
-      toast.info(`Removed from favorites`);
+      toast.info("Removed from favorites");
     }
   };
 

@@ -534,8 +534,8 @@ export default function OrdersClient() {
     );
   }
 
-  // Empty State
-  if (orders.length === 0) {
+  // Empty State (only replace the full page when viewing "all" orders so date-filtered users can switch tabs)
+  if (orders.length === 0 && dateFilterMode === "all") {
     return (
       <main className="min-h-screen pt-32 pb-20 px-4 sm:px-6 max-w-md mx-auto flex flex-col items-center justify-center text-center gap-4 text-[var(--text-main)]">
         <div className="w-20 h-20 rounded-3xl bg-[var(--brand-accent)]/15 border border-[var(--brand-accent)]/30 flex items-center justify-center text-[var(--brand-accent)]">

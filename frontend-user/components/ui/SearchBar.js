@@ -266,7 +266,7 @@ export default function SearchBar({
                 setActiveIndex(-1);
               }}
               onKeyDown={handleInputKeyDown}
-              placeholder="Search dishes, burgers, pizza..."
+              placeholder="Search dishes..."
               className="bg-transparent outline-none w-full text-[var(--text-main)] placeholder-[var(--text-muted)]/60 text-sm font-medium"
               aria-label="Search dishes and menu"
               aria-autocomplete="list"
@@ -507,8 +507,8 @@ export default function SearchBar({
           placeholder={
             placeholder ||
             (isHero
-              ? "Search dishes, cuisines, or partner kitchens..."
-              : "Search dishes, burgers, pizza...")
+              ? "Search dishes or kitchens..."
+              : "Search dishes...")
           }
           className={
             isHero

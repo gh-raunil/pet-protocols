@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Bell, X, Sparkles, CheckCircle2, AlertCircle, RefreshCw, ShieldCheck } from "lucide-react";
+import { Bell, X, Sparkles, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
 import { useWebPush } from "@/hooks/useWebPush";
 
 export default function DeliveryPushPrompt({ className = "", compact = false }) {
@@ -13,6 +13,7 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
     subscribe,
   } = useWebPush();
 
+  const [hasCheckedStorage, setHasCheckedStorage] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
 
   useEffect(() => {
@@ -23,10 +24,12 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
       setIsDismissed(dismissed);
     } catch (e) {
       setIsDismissed(false);
+    } finally {
+      setHasCheckedStorage(true);
     }
   }, []);
 
-  if (!isSupported || isDismissed) {
+  if (!hasCheckedStorage || !isSupported || isDismissed) {
     return null;
   }
 
@@ -41,20 +44,23 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
     await subscribe({ showToast: true });
   };
 
-  // State A: Already Subscribed (Show subtle confirmation badge or render nothing if compact)
+  // State A: Already Subscribed (Clean, high-contrast confirmation pill or hidden if compact)
   if (isSubscribed) {
     if (compact) return null;
     return (
       <div
-        className={`relative overflow-hidden rounded-2xl bg-emerald-500/10 border border-emerald-500/25 p-3 sm:p-4 text-xs flex items-center justify-between gap-3 text-emerald-300 ${className}`}
+        role="status"
+        className={`relative overflow-hidden rounded-2xl bg-[var(--bg-card)] border border-emerald-500/35 p-3 sm:p-4 text-xs flex items-center justify-between gap-3 shadow-xs animate-[fadeIn_0.2s_ease-out] ${className}`}
       >
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 flex items-center justify-center shrink-0">
             <CheckCircle2 size={16} />
           </div>
-          <div>
-            <span className="font-bold text-white">Live Order Alerts Active</span>
-            <span className="text-[11px] text-emerald-400/80 block">
+          <div className="min-w-0">
+            <span className="font-bold text-[var(--text-main)] block leading-snug">
+              Live Order Alerts Active
+            </span>
+            <span className="text-[11px] text-emerald-800/85 dark:text-emerald-300/85 block mt-0.5 leading-snug">
               You will receive push updates for cooking and delivery on this device.
             </span>
           </div>
@@ -62,29 +68,30 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
         <button
           type="button"
           onClick={handleDismiss}
-          className="text-emerald-400/60 hover:text-emerald-300 p-1 cursor-pointer"
+          className="min-w-[36px] min-h-[36px] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-sub)] transition flex items-center justify-center cursor-pointer shrink-0"
           aria-label="Dismiss confirmation"
         >
-          <X size={14} />
+          <X size={15} />
         </button>
       </div>
     );
   }
 
-  // State B: Permission Denied (Informative guide without repeated prompt dialogs)
+  // State B: Permission Denied (High-contrast guide without repeated prompt dialogs)
   if (permission === "denied") {
     return (
       <div
-        className={`relative overflow-hidden rounded-2xl bg-rose-500/10 border border-rose-500/25 p-4 text-xs text-rose-300 ${className}`}
+        role="alert"
+        className={`relative overflow-hidden rounded-2xl bg-[var(--bg-card)] border border-rose-500/35 p-4 text-xs shadow-xs animate-[fadeIn_0.2s_ease-out] ${className}`}
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0 mt-0.5">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/25 flex items-center justify-center shrink-0 mt-0.5">
               <AlertCircle size={18} />
             </div>
-            <div className="space-y-1">
-              <h4 className="font-bold text-white">Order Alerts are Blocked in Browser</h4>
-              <p className="text-[11px] text-rose-300/90 leading-relaxed">
+            <div className="space-y-1 min-w-0">
+              <h4 className="font-bold text-[var(--text-main)]">Order Alerts are Blocked in Browser</h4>
+              <p className="text-[11px] text-rose-800 dark:text-rose-300 leading-relaxed">
                 Notifications are blocked for this site. To receive live delivery alerts, tap the padlock / info icon in your browser address bar (or Android App Info) and allow Notifications.
               </p>
             </div>
@@ -92,10 +99,10 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
           <button
             type="button"
             onClick={handleDismiss}
-            className="text-rose-400/60 hover:text-rose-300 p-1 cursor-pointer shrink-0"
+            className="min-w-[36px] min-h-[36px] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-sub)] transition flex items-center justify-center cursor-pointer shrink-0"
             aria-label="Dismiss banner"
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
       </div>
@@ -106,19 +113,19 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
   if (permission === "granted") {
     return (
       <div
-        className={`relative overflow-hidden rounded-2xl bg-gradient-to-r from-orange-500/20 via-amber-500/15 to-transparent border border-orange-500/40 p-4 sm:p-5 shadow-sm transition-all duration-300 ${className}`}
+        className={`relative overflow-hidden rounded-2xl bg-[var(--bg-card)] border border-orange-500/35 p-4 sm:p-5 shadow-xs transition-colors animate-[fadeIn_0.2s_ease-out] ${className}`}
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5">
-            <div className="w-10 h-10 rounded-2xl bg-orange-500/20 text-orange-500 flex items-center justify-center shrink-0 border border-orange-500/30 shadow-sm shadow-orange-500/10">
-              <Bell size={20} className="animate-pulse" />
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-orange-500/15 text-orange-700 dark:text-orange-400 flex items-center justify-center shrink-0 border border-orange-500/25">
+              <Bell size={20} />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-sm font-extrabold text-[var(--text-main)]">
                   Activate Live Order Alerts
                 </h3>
-                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30">
                   Permission Ready
                 </span>
               </div>
@@ -128,11 +135,11 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 self-end sm:self-auto shrink-0">
+          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
             <button
               type="button"
               onClick={handleDismiss}
-              className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] px-3 py-2 rounded-xl transition cursor-pointer"
+              className="min-h-[38px] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)] px-3 py-2 rounded-xl transition cursor-pointer"
             >
               Later
             </button>
@@ -140,7 +147,7 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
               type="button"
               disabled={isLoading}
               onClick={handleEnable}
-              className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-extrabold text-xs shadow-md shadow-orange-500/20 active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[38px] px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-extrabold text-xs shadow-sm active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
             >
               {isLoading ? (
                 <>
@@ -163,19 +170,19 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
   // State D: Permission is Default (Prompt unprompted user)
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl bg-gradient-to-r from-orange-500/15 via-amber-500/10 to-transparent border border-orange-500/30 p-4 sm:p-5 shadow-sm transition-all duration-300 ${className}`}
+      className={`relative overflow-hidden rounded-2xl bg-[var(--bg-card)] border border-orange-500/30 p-4 sm:p-5 shadow-xs transition-colors animate-[fadeIn_0.2s_ease-out] ${className}`}
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start sm:items-center gap-3.5">
-          <div className="w-10 h-10 rounded-2xl bg-orange-500/20 text-orange-500 flex items-center justify-center shrink-0 border border-orange-500/30 shadow-sm shadow-orange-500/10">
-            <Bell size={20} className="animate-pulse" />
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-orange-500/15 text-orange-700 dark:text-orange-400 flex items-center justify-center shrink-0 border border-orange-500/25">
+            <Bell size={20} />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-sm font-extrabold text-[var(--text-main)]">
                 Get Live Order Alerts
               </h3>
-              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-400 border border-orange-500/30">
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-800 dark:text-orange-300 border border-orange-500/30">
                 Recommended
               </span>
             </div>
@@ -185,11 +192,11 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 self-end sm:self-auto shrink-0">
+        <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
           <button
             type="button"
             onClick={handleDismiss}
-            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] px-3 py-2 rounded-xl transition cursor-pointer"
+            className="min-h-[38px] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)] px-3 py-2 rounded-xl transition cursor-pointer"
           >
             Not now
           </button>
@@ -197,7 +204,7 @@ export default function DeliveryPushPrompt({ className = "", compact = false }) 
             type="button"
             disabled={isLoading}
             onClick={handleEnable}
-            className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-extrabold text-xs shadow-md shadow-orange-500/20 active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[38px] px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-extrabold text-xs shadow-sm active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
           >
             {isLoading ? (
               <>

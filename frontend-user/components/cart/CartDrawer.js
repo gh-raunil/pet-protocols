@@ -138,9 +138,11 @@ export default function CartDrawer() {
       <aside
         role="dialog"
         aria-modal="true"
+        aria-hidden={!isOpen}
+        inert={!isOpen}
         aria-label="Shopping Cart Drawer"
         className={`fixed top-0 right-0 h-[100dvh] w-full sm:w-[440px] bg-[var(--bg-main)] border-l border-[var(--border-color)] z-[90] flex flex-col justify-between shadow-2xl transition-transform duration-300 ease-out ${
-          isOpen ? "translate-x-0" : "translate-x-full"
+          isOpen ? "translate-x-0 visible" : "translate-x-full invisible"
         }`}
       >
         {/* Editorial Header */}

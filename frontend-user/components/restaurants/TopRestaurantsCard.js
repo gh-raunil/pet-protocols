@@ -94,8 +94,8 @@ export default function TopRestaurantsCard({ restaurants = [], loading = false }
 
                   <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] mt-0.5 flex-wrap">
                     {typeof rest.rating === "number" && rest.numRatings > 0 ? (
-                      <span className="flex items-center gap-0.5 text-amber-500 font-bold shrink-0">
-                        <Star size={11} className="fill-amber-400 stroke-amber-500" />
+                      <span className="flex items-center gap-0.5 text-amber-700 dark:text-amber-400 font-bold shrink-0">
+                        <Star size={11} className="fill-amber-400 stroke-amber-600 dark:stroke-amber-400" />
                         <span>{rest.rating}</span>
                         <span className="text-[10px] text-[var(--text-muted)] font-normal">
                           ({rest.numRatings})
@@ -116,7 +116,7 @@ export default function TopRestaurantsCard({ restaurants = [], loading = false }
                     {rest.serviceability?.distanceKm != null && (
                       <>
                         <span>&bull;</span>
-                        <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
+                        <span className="font-mono text-emerald-700 dark:text-emerald-400 font-bold">
                           {rest.serviceability.distanceKm} km
                         </span>
                       </>
@@ -128,19 +128,19 @@ export default function TopRestaurantsCard({ restaurants = [], loading = false }
                 <div className="shrink-0 flex flex-col items-end gap-1">
                   {rest.serviceability ? (
                     rest.serviceability.isServiceable ? (
-                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/25 dark:text-emerald-400">
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/12 text-emerald-800 border border-emerald-500/30 dark:text-emerald-300">
                         Delivering to you
                       </span>
                     ) : rest.serviceability.code === "OUT_OF_DELIVERY_RANGE" ? (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/25 dark:text-amber-400">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 border border-amber-500/30 dark:text-amber-300">
                         Outside delivery area
                       </span>
                     ) : rest.serviceability.code === "DELIVERY_NOT_SUPPORTED" ? (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 border border-blue-500/25">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/12 text-blue-800 border border-blue-500/30 dark:text-blue-300">
                         Pickup only
                       </span>
                     ) : (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-500/10 text-stone-500 border border-stone-500/25">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-500/12 text-stone-700 border border-stone-500/30 dark:text-stone-300">
                         Delivery unavailable
                       </span>
                     )
@@ -148,8 +148,8 @@ export default function TopRestaurantsCard({ restaurants = [], loading = false }
                     <span
                       className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border transition-colors ${
                         isOpen
-                          ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/25 dark:text-emerald-400"
-                          : "bg-stone-500/10 text-stone-500 border-stone-500/25"
+                          ? "bg-emerald-500/12 text-emerald-800 border-emerald-500/30 dark:text-emerald-300"
+                          : "bg-stone-500/12 text-stone-700 border-stone-500/30 dark:text-stone-300"
                       }`}
                     >
                       {isOpen ? "Open" : "Closed"}

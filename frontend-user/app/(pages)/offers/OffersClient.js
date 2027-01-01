@@ -72,14 +72,11 @@ export default function OffersClient() {
     <main className="min-h-screen pt-28 sm:pt-32 pb-24 px-3 sm:px-6 lg:px-8 max-w-6xl mx-auto text-[var(--text-main)] transition-colors overflow-x-hidden min-w-0">
       {/* ── HEADER ──────────────────────────────────────────────── */}
       <div className="text-center w-full max-w-2xl mx-auto mb-10 px-2 min-w-0">
-        <div className="inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 rounded-full bg-[var(--brand-accent)]/10 border border-[var(--brand-accent)]/25 text-[var(--brand-accent)] text-[11px] sm:text-xs font-bold uppercase tracking-wider mb-3">
-          <TicketPercent size={14} className="shrink-0" /> Deals & Specials
-        </div>
         <h1 className="text-2xl sm:text-4xl md:text-5xl font-black tracking-tight text-[var(--text-main)] mb-3 break-words">
           Special Dining Offers
         </h1>
         <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-xl mx-auto break-words">
-          Verified discount promotions, automatic deals, and seasonal kitchen vouchers across पेट Protocols.
+          Ongoing deals, automatic discounts, and kitchen promo codes.
         </p>
       </div>
 
@@ -125,7 +122,15 @@ export default function OffersClient() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div
+          className={`grid grid-cols-1 gap-6 ${
+            offers.length === 1
+              ? "max-w-xl mx-auto"
+              : offers.length === 2
+              ? "md:grid-cols-2 max-w-4xl mx-auto"
+              : "md:grid-cols-2 lg:grid-cols-3"
+          }`}
+        >
           {offers.map((offer) => {
             const restaurant = offer.restaurant;
             const discountLabel =
@@ -193,7 +198,7 @@ export default function OffersClient() {
                     </span>
                   </span>
                   <span className="font-bold text-[var(--brand-accent)] group-hover:translate-x-1 transition-transform inline-flex items-center gap-1">
-                    Apply <ArrowRight size={13} />
+                    {isAuto ? "Browse Dishes" : "Apply"} <ArrowRight size={13} />
                   </span>
                 </div>
               </div>

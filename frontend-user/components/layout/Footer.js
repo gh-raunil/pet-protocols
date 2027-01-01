@@ -6,10 +6,8 @@ import Link from "next/link";
 import { ChevronDown, Globe } from "lucide-react";
 
 const defaultAdminUrl = "https://pet-protocols-restaurant.vercel.app";
-const defaultSuperadminUrl = "https://pet-protocols-superadmin.vercel.app";
 
 const adminLoginUrl = `${process.env.NEXT_PUBLIC_ADMIN_URL || defaultAdminUrl}/login`;
-const superadminLoginUrl = `${process.env.NEXT_PUBLIC_SUPERADMIN_URL || defaultSuperadminUrl}/login`;
 
 export default function Footer() {
   const [language, setLanguage] = useState("English");
@@ -103,53 +101,47 @@ export default function Footer() {
             </div>
           </div>
 
-          {/* Column 1 — COMPANY */}
+          {/* Column 1 — EXPLORE */}
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-main)] mb-3">
+              Explore
+            </h3>
+            <div className="flex flex-col gap-2 text-xs text-[var(--text-muted)]">
+              <Link href="/menu" className="hover:text-[var(--brand-accent)] transition">Menu</Link>
+              <Link href="/restaurants" className="hover:text-[var(--brand-accent)] transition">Restaurants</Link>
+              <Link href="/offers" className="hover:text-[var(--brand-accent)] transition">Offers</Link>
+            </div>
+          </div>
+
+          {/* Column 2 — COMPANY */}
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-main)] mb-3">
               Company
             </h3>
             <div className="flex flex-col gap-2 text-xs text-[var(--text-muted)]">
-              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">Our Story</Link>
-              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">Careers</Link>
-              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">Blog</Link>
-              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">Press</Link>
+              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">About Us</Link>
+              <Link href="/download" className="hover:text-[var(--brand-accent)] transition">Download App</Link>
             </div>
           </div>
 
-          {/* Column 2 — HELP */}
+          {/* Column 3 — HELP */}
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-main)] mb-3">
               Help
             </h3>
             <div className="flex flex-col gap-2 text-xs text-[var(--text-muted)]">
-              <Link href="/contact" className="hover:text-[var(--brand-accent)] transition">Help Center</Link>
+              <Link href="/contact" className="hover:text-[var(--brand-accent)] transition">Contact & Support</Link>
               <Link href="/orders" className="hover:text-[var(--brand-accent)] transition">Track Order</Link>
-              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">Returns</Link>
-              <Link href="/contact" className="hover:text-[var(--brand-accent)] transition">Feedback</Link>
             </div>
           </div>
 
-          {/* Column 3 — POLICIES */}
+          {/* Column 4 — FOR PARTNERS */}
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-main)] mb-3">
-              Policies
+              For Partners
             </h3>
             <div className="flex flex-col gap-2 text-xs text-[var(--text-muted)]">
-              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">Terms of Service</Link>
-              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">Privacy Policy</Link>
-              <Link href="/about" className="hover:text-[var(--brand-accent)] transition">Cookie Policy</Link>
-            </div>
-          </div>
-
-          {/* Column 4 — FOR RESTAURANTS */}
-          <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-main)] mb-3">
-              For Restaurants
-            </h3>
-            <div className="flex flex-col gap-2 text-xs text-[var(--text-muted)]">
-              <a href={adminLoginUrl} className="hover:text-[var(--brand-accent)] transition">Restaurant Login</a>
-              <a href={adminLoginUrl} className="hover:text-[var(--brand-accent)] transition">Admin Login</a>
-              <a href={superadminLoginUrl} className="hover:text-[var(--brand-accent)] transition">Superadmin Login</a>
+              <a href={adminLoginUrl} className="hover:text-[var(--brand-accent)] transition">Partner Login</a>
             </div>
           </div>
         </div>

@@ -82,12 +82,14 @@ body {
 }
 
 /* ── Utility: Hide Scrollbars for horizontal carousels / pill bars ── */
-.scrollbar-none::-webkit-scrollbar {
+.scrollbar-none::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
 }
-.scrollbar-none {
+.scrollbar-none,
+.no-scrollbar {
   -ms-overflow-style: none !important;
   scrollbar-width: none !important;
 }
@@ -106,8 +108,13 @@ body {
 }
 
 /* ── Universal Input Focus & Autofill Overrides ── */
+.light {
+  color-scheme: light;
+}
+.dark {
+  color-scheme: dark;
+}
 input, textarea, select, button {
-  color-scheme: dark light;
   font-family: inherit;
 }
 
@@ -216,6 +223,30 @@ select:-webkit-autofill:focus {
   }
 }
 
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fadeIn,
+.animate-fade-in {
+  animation: fadeIn 0.2s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fadeIn,
+  .animate-fade-in,
+  .auth-fade-slide {
+    animation: none !important;
+  }
+}
+
 @keyframes authFadeSlideIn {
   from {
     opacity: 0;
@@ -244,5 +275,8 @@ select:-webkit-autofill:focus {
 .leaflet-container {
   width: 100% !important;
   height: 100% !important;
+  background-color: var(--bg-sub) !important;
+}
+.dark .leaflet-container {
   background-color: #141518 !important;
 }

@@ -385,33 +385,15 @@ export default function RestaurantsClient() {
   return (
     <main className="min-h-screen pt-20 sm:pt-24 pb-20 px-3.5 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full text-[var(--text-main)] transition-colors overflow-x-hidden min-w-0">
       <div className="space-y-6 sm:space-y-8">
-        {/* ── 1. PAGE HEADER & LOCATION INDICATOR ───────────────────── */}
+        {/* ── 1. PAGE HEADER ────────────────────────────────────────── */}
         <section className="flex flex-col md:flex-row md:items-end justify-between gap-4 pt-1 border-b border-[var(--border-color)]/60 pb-5">
           <div className="space-y-1.5 max-w-2xl">
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-[var(--text-main)]">
               Restaurants near you
             </h1>
             <p className="text-xs sm:text-sm text-[var(--text-muted)] font-medium">
-              Discover top-rated restaurants and your favourite cuisines, all in one place.
+              Discover top-rated kitchens and your favourite cuisines, all in one place.
             </p>
-          </div>
-
-          {/* Location Indicator & Change Trigger */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={openLocationModal}
-              aria-label="Change delivery location"
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[#FF7900]/50 hover:bg-[var(--bg-sub)] transition text-xs font-semibold text-[var(--text-main)] shadow-2xs group cursor-pointer"
-            >
-              <MapPin size={14} className="text-[#FF7900] shrink-0 group-hover:scale-110 transition-transform" />
-              <span className="truncate max-w-[200px] sm:max-w-[260px]">
-                {locationDetails?.name || "Select location"}
-              </span>
-              <span className="text-[10px] font-bold text-[#FF7900] bg-[#FF7900]/10 px-1.5 py-0.5 rounded-md ml-0.5">
-                Change
-              </span>
-            </button>
           </div>
         </section>
 
@@ -427,14 +409,14 @@ export default function RestaurantsClient() {
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search restaurants or cuisines…"
               aria-label="Search restaurants or cuisines"
-              className="w-full h-12 sm:h-13 pl-11 pr-10 rounded-2xl bg-[#171B22] border border-[var(--border-color)] text-sm sm:text-base font-medium text-white placeholder-neutral-400 focus:outline-none focus:border-[#FF7900] focus:ring-2 focus:ring-[#FF7900]/25 transition shadow-sm"
+              className="w-full h-12 sm:h-13 pl-11 pr-10 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] text-sm sm:text-base font-medium text-[var(--text-main)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#FF7900] focus:ring-2 focus:ring-[#FF7900]/25 transition shadow-sm"
             />
             {searchInput && (
               <button
                 type="button"
                 onClick={() => setSearchInput("")}
                 aria-label="Clear restaurant search"
-                className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-neutral-400 hover:text-white cursor-pointer"
+                className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
               >
                 <X size={16} />
               </button>
@@ -455,7 +437,7 @@ export default function RestaurantsClient() {
                 className={`h-9 px-3 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer shadow-2xs ${
                   activeFiltersCount > 0
                     ? "bg-[#FF7900] text-white border-[#FF7900]"
-                    : "bg-[#171B22] text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/50 hover:bg-[var(--bg-sub)]"
+                    : "bg-[var(--bg-card)] text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/50 hover:bg-[var(--bg-sub)]"
                 }`}
               >
                 <SlidersHorizontal size={13} />
@@ -474,7 +456,7 @@ export default function RestaurantsClient() {
                 className={`h-9 px-3 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer ${
                   openOnlyFromUrl
                     ? "bg-[#FF7900]/15 text-[#FF7900] border-[#FF7900]"
-                    : "bg-[#171B22] text-[var(--text-muted)] hover:text-white border-[var(--border-color)] hover:border-neutral-700"
+                    : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/40"
                 }`}
               >
                 <span className={`w-2 h-2 rounded-full ${openOnlyFromUrl ? "bg-[#FF7900]" : "bg-emerald-500"}`} />
@@ -488,7 +470,7 @@ export default function RestaurantsClient() {
                 className={`h-9 px-3 rounded-xl text-xs font-bold border transition flex items-center gap-1 cursor-pointer ${
                   ratingFromUrl === 4
                     ? "bg-[#FF7900]/15 text-[#FF7900] border-[#FF7900]"
-                    : "bg-[#171B22] text-[var(--text-muted)] hover:text-white border-[var(--border-color)] hover:border-neutral-700"
+                    : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/40"
                 }`}
               >
                 <Star size={12} className={ratingFromUrl === 4 ? "fill-[#FF7900]" : "text-amber-400 fill-amber-400"} />
@@ -502,7 +484,7 @@ export default function RestaurantsClient() {
                 className={`h-9 px-3 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer ${
                   fastDeliveryFromUrl
                     ? "bg-[#FF7900]/15 text-[#FF7900] border-[#FF7900]"
-                    : "bg-[#171B22] text-[var(--text-muted)] hover:text-white border-[var(--border-color)] hover:border-neutral-700"
+                    : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/40"
                 }`}
               >
                 <Clock size={12} />
@@ -516,7 +498,7 @@ export default function RestaurantsClient() {
                 className={`h-9 px-3 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer ${
                   offersOnlyFromUrl
                     ? "bg-[#FF7900]/15 text-[#FF7900] border-[#FF7900]"
-                    : "bg-[#171B22] text-[var(--text-muted)] hover:text-white border-[var(--border-color)] hover:border-neutral-700"
+                    : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/40"
                 }`}
               >
                 <Tag size={12} />
@@ -529,8 +511,8 @@ export default function RestaurantsClient() {
                 onClick={() => updateQuery({ veg: !vegOnlyFromUrl })}
                 className={`h-9 px-3 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer ${
                   vegOnlyFromUrl
-                    ? "bg-emerald-500/15 text-emerald-400 border-emerald-500"
-                    : "bg-[#171B22] text-[var(--text-muted)] hover:text-white border-[var(--border-color)] hover:border-neutral-700"
+                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500"
+                    : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/40"
                 }`}
               >
                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
@@ -544,7 +526,7 @@ export default function RestaurantsClient() {
                 value={sortFromUrl}
                 onChange={(e) => updateQuery({ sort: e.target.value })}
                 aria-label="Sort restaurants by"
-                className="h-9 min-w-[165px] pl-3 pr-7 rounded-xl bg-[#171B22] border border-[var(--border-color)] text-xs font-bold text-[var(--text-main)] hover:border-[#FF7900]/50 focus:outline-none focus:border-[#FF7900] transition cursor-pointer appearance-none shadow-2xs"
+                className="h-9 min-w-[165px] pl-3 pr-7 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-main)] hover:border-[#FF7900]/50 focus:outline-none focus:border-[#FF7900] transition cursor-pointer appearance-none shadow-2xs"
               >
                 <option value="recommended">Sort: Recommended</option>
                 <option value="rating">Top Rated</option>
@@ -563,7 +545,7 @@ export default function RestaurantsClient() {
           {(activeFiltersCount > 0 || searchFromUrl.trim()) && (
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
               {searchFromUrl.trim() && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#171B22] border border-[var(--border-color)] text-xs font-medium text-[var(--text-main)]">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] text-xs font-medium text-[var(--text-main)]">
                   <span>"{searchFromUrl.trim()}"</span>
                   <button
                     type="button"
@@ -608,7 +590,7 @@ export default function RestaurantsClient() {
               )}
 
               {openOnlyFromUrl && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
                   <span>Open Now</span>
                   <button
                     type="button"
@@ -650,7 +632,7 @@ export default function RestaurantsClient() {
               )}
 
               {vegOnlyFromUrl && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
                   <span>Pure Veg</span>
                   <button
                     type="button"
@@ -679,14 +661,14 @@ export default function RestaurantsClient() {
         {loading && (
           <div className="space-y-6">
             {/* Featured Skeleton */}
-            <div className="w-full h-64 sm:h-72 rounded-3xl bg-[#171B22] border border-[var(--border-color)] animate-pulse" />
+            <div className="w-full h-64 sm:h-72 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] animate-pulse" />
 
             {/* Grid Skeletons */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
               {[1, 2, 3, 4, 5, 6].map((idx) => (
                 <div
                   key={idx}
-                  className="rounded-3xl bg-[#171B22] border border-[var(--border-color)] p-4 space-y-3 animate-pulse"
+                  className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-3 animate-pulse"
                 >
                   <div className="aspect-[16/10] w-full bg-[var(--bg-sub)] rounded-2xl" />
                   <div className="space-y-2">
@@ -702,13 +684,13 @@ export default function RestaurantsClient() {
 
         {/* ── 5. ERROR STATE ────────────────────────────────────────── */}
         {!loading && error && (
-          <div className="rounded-3xl bg-[#171B22] border border-rose-500/30 p-8 sm:p-10 text-center space-y-4 max-w-xl mx-auto shadow-lg">
+          <div className="rounded-3xl bg-[var(--bg-card)] border border-rose-500/30 p-8 sm:p-10 text-center space-y-4 max-w-xl mx-auto shadow-lg">
             <div className="w-12 h-12 rounded-full bg-rose-500/15 text-rose-500 flex items-center justify-center mx-auto">
               <AlertCircle size={24} />
             </div>
             <div className="space-y-1">
-              <h3 className="text-base sm:text-lg font-bold text-white">Unable to Load Restaurants</h3>
-              <p className="text-xs sm:text-sm text-neutral-400">{error}</p>
+              <h3 className="text-base sm:text-lg font-bold text-[var(--text-main)]">Unable to Load Restaurants</h3>
+              <p className="text-xs sm:text-sm text-[var(--text-muted)]">{error}</p>
             </div>
             <button
               type="button"
@@ -725,8 +707,8 @@ export default function RestaurantsClient() {
         {!loading && !error && (
           <div className="space-y-8 sm:space-y-10">
             {/* ── A. FEATURED RESTAURANT SHOWCASE ───────────────────── */}
-            {/* Only show featured section when not searching or heavily filtering */}
-            {featuredRestaurant && !searchFromUrl.trim() && activeFiltersCount === 0 && (
+            {/* Only show featured section when there are > 2 restaurants so it never duplicates a small list */}
+            {featuredRestaurant && filteredAndSortedRestaurants.length > 2 && !searchFromUrl.trim() && activeFiltersCount === 0 && (
               <section aria-label="Featured Partner Restaurant" className="w-full">
                 {(() => {
                   const op = getRestaurantOperationalStatus(featuredRestaurant);
@@ -744,7 +726,7 @@ export default function RestaurantsClient() {
                     : "Chef Curated Cuisine";
 
                   return (
-                    <div className="w-full rounded-3xl bg-[#171B22] border border-[var(--border-color)] overflow-hidden shadow-xl hover:border-[#FF7900]/40 transition group">
+                    <div className="w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] overflow-hidden shadow-md hover:border-[#FF7900]/40 transition group">
                       <div className="grid grid-cols-1 md:grid-cols-12 items-center">
                         {/* Cover Image Banner */}
                         <div className="relative md:col-span-5 h-56 sm:h-64 md:h-full min-h-[240px] overflow-hidden bg-neutral-900">
@@ -767,12 +749,12 @@ export default function RestaurantsClient() {
                           {/* Operational status badge */}
                           <div className="absolute bottom-4 left-4 z-10">
                             {op.isOpen ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/90 text-white text-xs font-bold shadow-md">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-700/95 text-white text-xs font-bold shadow-md">
                                 <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
                                 <span>Open Now</span>
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/90 text-white text-xs font-bold shadow-md">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-700/95 text-white text-xs font-bold shadow-md">
                                 <span>Closed ({op.reason || "Currently Closed"})</span>
                               </span>
                             )}
@@ -783,42 +765,42 @@ export default function RestaurantsClient() {
                         <div className="md:col-span-7 p-5 sm:p-7 lg:p-8 space-y-4">
                           <div className="space-y-1.5">
                             <div className="flex items-center gap-2">
-                              <h2 className="text-xl sm:text-2xl font-black text-white group-hover:text-[#FF7900] transition-colors">
+                              <h2 className="text-xl sm:text-2xl font-black text-[var(--text-main)] group-hover:text-[#FF7900] transition-colors">
                                 {featuredRestaurant.name}
                               </h2>
                               <ShieldCheck size={18} className="text-[#FF7900] shrink-0" title="Certified Culinary Partner" />
                             </div>
-                            <p className="text-xs sm:text-sm text-neutral-300 font-medium">
+                            <p className="text-xs sm:text-sm text-[var(--text-muted)] font-medium">
                               {cuisines}
                             </p>
                           </div>
 
-                          {/* Metadata row: Rating, Delivery time, Distance, Location */}
-                          <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-300">
+                          {/* Metadata row: Rating, Delivery time, Distance */}
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
                             {featuredRestaurant.rating ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20">
-                                <Star size={13} className="fill-amber-400" />
+                              <span className="inline-flex items-center gap-1 font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20">
+                                <Star size={13} className="fill-amber-400 text-amber-400" />
                                 <span>{Number(featuredRestaurant.rating).toFixed(1)}</span>
-                                <span className="text-[11px] text-neutral-400 font-normal">
-                                  ({featuredRestaurant.numRatings || 1} ratings)
+                                <span className="text-[11px] text-[var(--text-muted)] font-normal">
+                                  ({featuredRestaurant.numRatings || 1} {(featuredRestaurant.numRatings || 1) === 1 ? "rating" : "ratings"})
                                 </span>
                               </span>
                             ) : (
-                              <span className="text-xs text-neutral-400">★ New Partner</span>
+                              <span className="text-xs text-[var(--text-muted)]">★ New Partner</span>
                             )}
 
-                            <span className="inline-flex items-center gap-1 bg-neutral-800/80 px-2.5 py-1 rounded-lg border border-neutral-700">
+                            <span className="inline-flex items-center gap-1 bg-[var(--bg-sub)] px-2.5 py-1 rounded-lg border border-[var(--border-color)]">
                               <Clock size={12} className="text-[#FF7900]" />
                               <span>{estMins}–{estMins + 10} min</span>
                             </span>
 
-                            <span className="inline-flex items-center gap-1 bg-neutral-800/80 px-2.5 py-1 rounded-lg border border-neutral-700">
-                              <Bike size={12} className="text-emerald-400" />
+                            <span className="inline-flex items-center gap-1 bg-[var(--bg-sub)] px-2.5 py-1 rounded-lg border border-[var(--border-color)]">
+                              <Bike size={12} className="text-emerald-500" />
                               <span>{fee}</span>
                             </span>
 
-                            {featuredRestaurant.distanceKm !== null && featuredRestaurant.distanceKm !== undefined && (
-                              <span className="inline-flex items-center gap-1 bg-neutral-800/80 px-2.5 py-1 rounded-lg border border-neutral-700">
+                            {featuredRestaurant.distanceKm !== null && featuredRestaurant.distanceKm !== undefined && Number(featuredRestaurant.distanceKm) > 0 && (
+                              <span className="inline-flex items-center gap-1 bg-[var(--bg-sub)] px-2.5 py-1 rounded-lg border border-[var(--border-color)]">
                                 <MapPin size={12} className="text-[#FF7900]" />
                                 <span>{Number(featuredRestaurant.distanceKm).toFixed(1)} km away</span>
                               </span>
@@ -828,14 +810,14 @@ export default function RestaurantsClient() {
                           {/* Active Offer Banner */}
                           {offer && (
                             <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2 text-xs">
-                              <div className="flex items-center gap-2 text-emerald-400 font-bold truncate">
+                              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold truncate">
                                 <Tag size={14} className="shrink-0" />
                                 <span className="truncate">
                                   {offer.title || (offer.discountValue ? `${offer.discountValue}% OFF Promo` : "Exclusive Offer")}
                                 </span>
                               </div>
                               {offer.couponCode && (
-                                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] uppercase font-bold shrink-0">
+                                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-mono text-[10px] uppercase font-bold shrink-0">
                                   USE {offer.couponCode}
                                 </span>
                               )}
@@ -843,10 +825,7 @@ export default function RestaurantsClient() {
                           )}
 
                           {/* View Menu CTA Button */}
-                          <div className="pt-2 flex items-center justify-between gap-4">
-                            <span className="text-xs text-neutral-400 hidden sm:inline">
-                              📍 {featuredRestaurant.address?.city || featuredRestaurant.address?.street || "Verified Partner Kitchen"}
-                            </span>
+                          <div className="pt-2 flex items-center justify-end gap-4">
                             <Link
                               href={`/menu?restaurant=${encodeURIComponent(featuredRestaurant.slug || featuredRestaurant._id)}`}
                               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#FF7900] hover:bg-[#e06b00] text-white text-sm font-extrabold transition cursor-pointer shadow-lg active:scale-95 group/btn"
@@ -870,24 +849,21 @@ export default function RestaurantsClient() {
                   <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-main)] tracking-tight">
                     All Restaurants
                   </h2>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#171B22] border border-[var(--border-color)] text-xs font-bold text-[#FF7900]">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-color)] text-xs font-bold text-[#FF7900]">
                     {filteredAndSortedRestaurants.length}
                   </span>
                 </div>
-                <span className="text-xs text-[var(--text-muted)] font-medium hidden sm:inline">
-                  Showing verified food partners
-                </span>
               </div>
 
               {/* Zero State for No Matches */}
               {filteredAndSortedRestaurants.length === 0 ? (
-                <div className="py-16 text-center space-y-4 rounded-3xl bg-[#171B22] border border-[var(--border-color)] p-6">
-                  <div className="w-14 h-14 rounded-full bg-neutral-800 flex items-center justify-center mx-auto text-neutral-400">
+                <div className="py-16 text-center space-y-4 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-6">
+                  <div className="w-14 h-14 rounded-full bg-[var(--bg-sub)] flex items-center justify-center mx-auto text-[var(--text-muted)]">
                     <Store size={28} />
                   </div>
                   <div className="space-y-1">
-                    <h3 className="text-base sm:text-lg font-bold text-white">No Restaurants Found</h3>
-                    <p className="text-xs sm:text-sm text-neutral-400 max-w-md mx-auto">
+                    <h3 className="text-base sm:text-lg font-bold text-[var(--text-main)]">No Restaurants Found</h3>
+                    <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
                       We couldn't find any partner restaurants matching your criteria. Try loosening your filters or searching for something else.
                     </p>
                   </div>
@@ -921,7 +897,7 @@ export default function RestaurantsClient() {
                     return (
                       <article
                         key={rest._id}
-                        className="rounded-3xl bg-[#171B22] border border-[var(--border-color)] hover:border-[#FF7900]/40 overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 flex flex-col justify-between group"
+                        className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[#FF7900]/40 overflow-hidden shadow-sm hover:shadow-lg transition-all duration-300 flex flex-col justify-between group"
                       >
                         <div>
                           {/* Restaurant Image Container */}
@@ -938,7 +914,7 @@ export default function RestaurantsClient() {
                             {/* Top Badges: Open status & Rating */}
                             <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 z-10">
                               {op.isOpen ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/90 text-white text-[11px] font-bold shadow-sm backdrop-blur-xs">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-700/95 text-white text-[11px] font-bold shadow-sm backdrop-blur-xs">
                                   <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                                   <span>Open</span>
                                 </span>
@@ -972,13 +948,13 @@ export default function RestaurantsClient() {
                                 <span>{estMins}–{estMins + 10} min</span>
                               </span>
 
-                              {rest.distanceKm !== null && rest.distanceKm !== undefined ? (
-                                <span className="inline-flex items-center gap-1 bg-black/70 px-2 py-0.5 rounded-md backdrop-blur-xs text-[11px] font-medium text-neutral-300">
+                              {rest.distanceKm !== null && rest.distanceKm !== undefined && Number(rest.distanceKm) > 0 ? (
+                                <span className="inline-flex items-center gap-1 bg-black/70 px-2 py-0.5 rounded-md backdrop-blur-xs text-[11px] font-medium text-neutral-200">
                                   <MapPin size={11} className="text-[#FF7900]" />
                                   <span>{Number(rest.distanceKm).toFixed(1)} km</span>
                                 </span>
                               ) : (
-                                <span className="text-[11px] text-neutral-300 bg-black/70 px-2 py-0.5 rounded-md">
+                                <span className="text-[11px] text-neutral-200 bg-black/70 px-2 py-0.5 rounded-md">
                                   {rest.address?.city || "Partner"}
                                 </span>
                               )}
@@ -988,17 +964,17 @@ export default function RestaurantsClient() {
                           {/* Restaurant Info Content */}
                           <div className="p-4 sm:p-5 space-y-2.5">
                             <div className="space-y-1">
-                              <h3 className="text-base font-extrabold text-white group-hover:text-[#FF7900] transition-colors line-clamp-1">
+                              <h3 className="text-base font-extrabold text-[var(--text-main)] group-hover:text-[#FF7900] transition-colors line-clamp-1">
                                 {rest.name}
                               </h3>
-                              <p className="text-xs text-neutral-400 line-clamp-1 font-medium">
+                              <p className="text-xs text-[var(--text-muted)] line-clamp-1 font-medium">
                                 {cuisines}
                               </p>
                             </div>
 
                             {/* Offer Banner if available */}
                             {offer && (
-                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20 truncate">
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20 truncate">
                                 <Tag size={12} className="shrink-0" />
                                 <span className="truncate">
                                   {offer.title || (offer.discountValue ? `${offer.discountValue}% OFF Promo` : "Exclusive Offer")}
@@ -1009,8 +985,8 @@ export default function RestaurantsClient() {
                         </div>
 
                         {/* Card Bottom CTA & Delivery Fee */}
-                        <div className="p-4 pt-0 sm:p-5 sm:pt-0 mt-auto flex items-center justify-between gap-3 border-t border-[var(--border-color)]/60 pt-3">
-                          <span className="text-[11px] font-bold text-neutral-400 flex items-center gap-1">
+                        <div className="p-4 pt-3 sm:p-5 sm:pt-3 mt-auto flex items-center justify-between gap-3 border-t border-[var(--border-color)]/60">
+                          <span className="text-[11px] font-bold text-[var(--text-muted)] flex items-center gap-1">
                             <Bike size={12} className="text-[#FF7900]" />
                             <span>{fee}</span>
                           </span>
@@ -1048,24 +1024,24 @@ export default function RestaurantsClient() {
             role="dialog"
             aria-modal="true"
             aria-label="Filter Restaurants"
-            className="relative w-full max-w-md bg-[#101216] border-l border-[var(--border-color)] h-full overflow-y-auto flex flex-col justify-between z-10 shadow-2xl"
+            className="relative w-full max-w-md bg-[var(--bg-main)] border-l border-[var(--border-color)] h-full overflow-y-auto flex flex-col justify-between z-10 shadow-2xl"
           >
             {/* Drawer Header */}
-            <div className="flex items-center justify-between p-5 border-b border-[var(--border-color)] bg-[#171B22]">
+            <div className="flex items-center justify-between p-5 border-b border-[var(--border-color)] bg-[var(--bg-card)]">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-[#FF7900]/15 text-[#FF7900] flex items-center justify-center font-bold">
                   <SlidersHorizontal size={16} />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-white">Filter Restaurants</h3>
-                  <p className="text-[11px] text-neutral-400">Refine by cuisine, ratings, and timing</p>
+                  <h3 className="text-base font-extrabold text-[var(--text-main)]">Filter Restaurants</h3>
+                  <p className="text-[11px] text-[var(--text-muted)]">Refine by cuisine, ratings, and timing</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsFilterDrawerOpen(false)}
                 aria-label="Close filter drawer"
-                className="w-8 h-8 rounded-full bg-neutral-800 text-neutral-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+                className="w-8 h-8 rounded-full bg-[var(--bg-sub)] text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center justify-center transition cursor-pointer"
               >
                 <X size={16} />
               </button>
@@ -1075,7 +1051,7 @@ export default function RestaurantsClient() {
             <div className="p-5 space-y-6 flex-1 overflow-y-auto">
               {/* Cuisines Section */}
               <div className="space-y-2.5">
-                <label className="text-xs font-black uppercase tracking-wider text-neutral-400">
+                <label className="text-xs font-black uppercase tracking-wider text-[var(--text-muted)]">
                   Cuisine
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -1085,7 +1061,7 @@ export default function RestaurantsClient() {
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
                       draftCuisine === "all"
                         ? "bg-[#FF7900] text-white border-[#FF7900]"
-                        : "bg-[#171B22] text-neutral-300 border-[var(--border-color)] hover:border-neutral-600"
+                        : "bg-[var(--bg-card)] text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/40"
                     }`}
                   >
                     All Cuisines
@@ -1098,7 +1074,7 @@ export default function RestaurantsClient() {
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
                         draftCuisine === c
                           ? "bg-[#FF7900] text-white border-[#FF7900]"
-                          : "bg-[#171B22] text-neutral-300 border-[var(--border-color)] hover:border-neutral-600"
+                          : "bg-[var(--bg-card)] text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/40"
                       }`}
                     >
                       {c}
@@ -1109,7 +1085,7 @@ export default function RestaurantsClient() {
 
               {/* Rating Section */}
               <div className="space-y-2.5">
-                <label className="text-xs font-black uppercase tracking-wider text-neutral-400">
+                <label className="text-xs font-black uppercase tracking-wider text-[var(--text-muted)]">
                   Minimum Rating
                 </label>
                 <div className="grid grid-cols-3 gap-2">
@@ -1125,7 +1101,7 @@ export default function RestaurantsClient() {
                       className={`px-2.5 py-2 rounded-xl text-xs font-bold border text-center transition cursor-pointer ${
                         draftRating === r.val
                           ? "bg-[#FF7900] text-white border-[#FF7900]"
-                          : "bg-[#171B22] text-neutral-300 border-[var(--border-color)] hover:border-neutral-600"
+                          : "bg-[var(--bg-card)] text-[var(--text-main)] border-[var(--border-color)] hover:border-[#FF7900]/40"
                       }`}
                     >
                       {r.label}
@@ -1136,13 +1112,13 @@ export default function RestaurantsClient() {
 
               {/* Availability & Delivery Switches */}
               <div className="space-y-3">
-                <label className="text-xs font-black uppercase tracking-wider text-neutral-400">
+                <label className="text-xs font-black uppercase tracking-wider text-[var(--text-muted)]">
                   Preferences & Availability
                 </label>
                 <div className="space-y-2">
                   {/* Open Only */}
-                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[#171B22] border border-[var(--border-color)] cursor-pointer">
-                    <span className="text-xs font-bold text-white flex items-center gap-2">
+                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] cursor-pointer">
+                    <span className="text-xs font-bold text-[var(--text-main)] flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full bg-emerald-500" />
                       <span>Open Restaurants Only</span>
                     </span>
@@ -1155,8 +1131,8 @@ export default function RestaurantsClient() {
                   </label>
 
                   {/* Fast Delivery */}
-                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[#171B22] border border-[var(--border-color)] cursor-pointer">
-                    <span className="text-xs font-bold text-white flex items-center gap-2">
+                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] cursor-pointer">
+                    <span className="text-xs font-bold text-[var(--text-main)] flex items-center gap-2">
                       <Clock size={13} className="text-[#FF7900]" />
                       <span>Fast Delivery (≤ 30 min)</span>
                     </span>
@@ -1169,8 +1145,8 @@ export default function RestaurantsClient() {
                   </label>
 
                   {/* Offers Only */}
-                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[#171B22] border border-[var(--border-color)] cursor-pointer">
-                    <span className="text-xs font-bold text-white flex items-center gap-2">
+                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] cursor-pointer">
+                    <span className="text-xs font-bold text-[var(--text-main)] flex items-center gap-2">
                       <Tag size={13} className="text-[#FF7900]" />
                       <span>Active Offers & Discounts Only</span>
                     </span>
@@ -1183,8 +1159,8 @@ export default function RestaurantsClient() {
                   </label>
 
                   {/* Veg Only */}
-                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[#171B22] border border-[var(--border-color)] cursor-pointer">
-                    <span className="text-xs font-bold text-white flex items-center gap-2">
+                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] cursor-pointer">
+                    <span className="text-xs font-bold text-[var(--text-main)] flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full bg-emerald-500" />
                       <span>Pure Veg / Vegetarian Friendly</span>
                     </span>
@@ -1200,11 +1176,11 @@ export default function RestaurantsClient() {
             </div>
 
             {/* Drawer Footer Actions */}
-            <div className="p-4 border-t border-[var(--border-color)] bg-[#171B22] flex items-center gap-3">
+            <div className="p-4 border-t border-[var(--border-color)] bg-[var(--bg-card)] flex items-center gap-3">
               <button
                 type="button"
                 onClick={handleResetDrawer}
-                className="flex-1 py-3 px-4 rounded-xl border border-[var(--border-color)] hover:border-neutral-600 text-xs font-bold text-neutral-300 transition cursor-pointer text-center"
+                className="flex-1 py-3 px-4 rounded-xl border border-[var(--border-color)] hover:border-[#FF7900]/40 text-xs font-bold text-[var(--text-main)] transition cursor-pointer text-center"
               >
                 Reset
               </button>

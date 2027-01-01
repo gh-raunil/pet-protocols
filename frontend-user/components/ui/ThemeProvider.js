@@ -2,17 +2,6 @@
 
 import React, { createContext, useContext, useEffect, useState, useTransition } from "react";
 
-// Suppress the React 19 / Next.js development warning for initial inline theme script
-if (typeof window !== "undefined" && process.env.NODE_ENV === "development") {
-  const originalError = console.error;
-  console.error = (...args) => {
-    if (typeof args[0] === "string" && args[0].includes("Encountered a script tag")) {
-      return;
-    }
-    originalError.apply(console, args);
-  };
-}
-
 export const THEME_KEY = "pet_protocols_customer_theme";
 export const PALETTE_KEY = "pet_protocols_customer_palette";
 const SHARED_KEY = "pet_protocols_theme";

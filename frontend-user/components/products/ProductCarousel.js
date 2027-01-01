@@ -106,32 +106,8 @@ export default function ProductCarousel({
         </div>
       </div>
 
-      {/* Carousel Track with Floating Circular Arrows */}
-      <div className="relative group/carousel">
-        {/* Left Floating Arrow (appears when scrollable) */}
-        {canScrollLeft && (
-          <button
-            type="button"
-            onClick={() => scroll("left")}
-            aria-label="Previous dishes"
-            className="absolute left-1 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-[var(--bg-card)]/95 text-[var(--text-main)] shadow-lg border border-[var(--border-color)] flex items-center justify-center hover:scale-110 hover:bg-[var(--brand-accent)] hover:text-white transition duration-200 cursor-pointer hidden md:flex"
-          >
-            <ChevronLeft size={20} />
-          </button>
-        )}
-
-        {/* Right Floating Arrow (appears when scrollable) */}
-        {canScrollRight && (
-          <button
-            type="button"
-            onClick={() => scroll("right")}
-            aria-label="Next dishes"
-            className="absolute right-1 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-[var(--bg-card)]/95 text-[var(--text-main)] shadow-lg border border-[var(--border-color)] flex items-center justify-center hover:scale-110 hover:bg-[var(--brand-accent)] hover:text-white transition duration-200 cursor-pointer hidden md:flex"
-          >
-            <ChevronRight size={20} />
-          </button>
-        )}
-
+      {/* Carousel Track (uses header arrow controls only to avoid overlapping cards) */}
+      <div className="relative">
         {/* Scrollable Container */}
         <div
           ref={containerRef}
