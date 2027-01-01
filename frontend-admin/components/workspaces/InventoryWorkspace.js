@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import {
   Package,
   Layers,
@@ -12,22 +12,26 @@ import {
   Plus,
   RefreshCw,
   AlertTriangle,
-  CheckCircle2,
-  XCircle,
   Clock,
   ArrowUpRight,
   ArrowDownRight,
   Edit2,
-  Calendar,
   Phone,
   MessageCircle,
-  FileText,
-  DollarSign,
   ChevronRight,
   X,
-  ExternalLink,
-  ChevronDown,
 } from "lucide-react";
+
+function getTodayIST() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+function formatDateIST(dateValue, options = { month: "short", day: "numeric" }) {
+  if (!dateValue) return "—";
+  const d = new Date(dateValue);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", ...options });
+}
 
 export default function InventoryWorkspace({ restaurantName = "" }) {
   // Navigation tabs
@@ -45,6 +49,12 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadAbortRef = useRef(null);
+  const detailAbortRef = useRef(null);
 
   // Modals
   const [ingredientModalOpen, setIngredientModalOpen] = useState(false);
@@ -63,25 +73,26 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
   const [ingredientHistory, setIngredientHistory] = useState([]);
 
   const [stockModalOpen, setStockModalOpen] = useState(false);
+  const [stockIngredient, setStockIngredient] = useState(null);
   const [stockActionType, setStockActionType] = useState("add"); // "add" or "remove"
-  const [stockForm, setStockForm] = useState({
+  const [stockForm, setStockForm] = useState(() => ({
     quantity: "",
     purchaseCost: "",
     supplier: "",
     reason: "Used",
-    date: new Date().toISOString().split("T")[0],
+    date: getTodayIST(),
     notes: "",
-  });
+  }));
 
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
-  const [purchaseForm, setPurchaseForm] = useState({
+  const [purchaseForm, setPurchaseForm] = useState(() => ({
     supplierName: "",
     supplierId: "",
-    date: new Date().toISOString().split("T")[0],
+    date: getTodayIST(),
     status: "received",
     notes: "",
     items: [{ ingredient: "", name: "", quantity: 1, unit: "pieces", unitCost: 0, totalCost: 0 }],
-  });
+  }));
   const [viewingPurchase, setViewingPurchase] = useState(null);
 
   const [supplierModalOpen, setSupplierModalOpen] = useState(false);
@@ -97,13 +108,13 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
   });
 
   const [wasteModalOpen, setWasteModalOpen] = useState(false);
-  const [wasteForm, setWasteForm] = useState({
+  const [wasteForm, setWasteForm] = useState(() => ({
     ingredient: "",
     quantity: "",
     reason: "Spoiled",
-    date: new Date().toISOString().split("T")[0],
+    date: getTodayIST(),
     notes: "",
-  });
+  }));
 
   const [selectedProductRecipe, setSelectedProductRecipe] = useState(null);
   const [recipeModalOpen, setRecipeModalOpen] = useState(false);
@@ -115,27 +126,61 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [ingredientFilter, setIngredientFilter] = useState("all"); // all, good, low, out
 
-  // Helper to safely parse API responses without throwing JSON SyntaxError on server errors
+  // Helper to safely parse API responses while preserving server { message } on !res.ok
   async function parseResponse(res) {
+    if (!res) {
+      return { success: false, message: "Network error. Please check your connection." };
+    }
     try {
-      if (!res || !res.ok) return { success: false, message: `Server error (${res?.status || "network"})` };
       const text = await res.text();
-      return JSON.parse(text);
-    } catch {
+      let parsed = null;
+      if (text) {
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = null;
+        }
+      }
+      if (!res.ok) {
+        return {
+          success: false,
+          message: parsed?.message || parsed?.error || `Server error (${res.status})`,
+        };
+      }
+      if (parsed && typeof parsed === "object") {
+        return parsed;
+      }
       return { success: false, message: "Server temporarily busy. Please retry." };
+    } catch {
+      return {
+        success: false,
+        message: res.ok
+          ? "Server temporarily busy. Please retry."
+          : `Server error (${res.status})`,
+      };
     }
   }
 
   // Load all initial data
-  async function loadData(isSilent = false) {
+  const loadData = useCallback(async (isSilent = false) => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+
     try {
       if (!isSilent) setLoading(true);
       else setRefreshing(true);
+      setError("");
 
       const safeFetch = (url) =>
-        fetch(url)
+        fetch(url, { signal: controller.signal })
           .then(parseResponse)
-          .catch((err) => ({ success: false, message: err?.message || "Fetch failed" }));
+          .catch((err) => {
+            if (err?.name === "AbortError") {
+              return { aborted: true, success: false };
+            }
+            return { success: false, message: err?.message || "Fetch failed" };
+          });
 
       const [resOverview, resIng, resPur, resSup, resWaste, resRec] = await Promise.all([
         safeFetch("/api/restaurant/inventory/overview"),
@@ -145,6 +190,14 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
         safeFetch("/api/restaurant/inventory/waste"),
         safeFetch("/api/restaurant/inventory/recipes"),
       ]);
+
+      if (controller.signal.aborted) return;
+
+      const results = [resOverview, resIng, resPur, resSup, resWaste, resRec];
+      const firstFailure = results.find((r) => !r.aborted && !r.success);
+      if (firstFailure) {
+        setError(firstFailure.message || "Failed to load some inventory data. Please retry.");
+      }
 
       if (resOverview.success) setOverviewData(resOverview.data);
       if (resIng.success) setIngredients(resIng.ingredients || []);
@@ -159,42 +212,115 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
         setMenuProducts(resRec.products || []);
       }
     } catch (err) {
-      console.error("Failed to load inventory data:", err);
+      if (err?.name !== "AbortError") {
+        setError(err?.message || "Failed to load inventory data.");
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (loadAbortRef.current === controller) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+    return () => {
+      loadAbortRef.current?.abort();
+      detailAbortRef.current?.abort();
+    };
+  }, [loadData]);
+
+  // Close topmost open modal on Escape
+  useEffect(() => {
+    const hasOpenModal =
+      recipeModalOpen ||
+      supplierModalOpen ||
+      wasteModalOpen ||
+      viewingPurchase ||
+      purchaseModalOpen ||
+      ingredientModalOpen ||
+      stockModalOpen ||
+      detailIngredient;
+    if (!hasOpenModal) return;
+
+    function handleKeyDown(e) {
+      if (e.key !== "Escape") return;
+      if (stockModalOpen) {
+        setStockModalOpen(false);
+        setStockIngredient(null);
+      } else if (ingredientModalOpen) {
+        setIngredientModalOpen(false);
+        setEditingIngredient(null);
+      } else if (recipeModalOpen) {
+        setRecipeModalOpen(false);
+      } else if (supplierModalOpen) {
+        setSupplierModalOpen(false);
+        setEditingSupplier(null);
+      } else if (wasteModalOpen) {
+        setWasteModalOpen(false);
+      } else if (viewingPurchase) {
+        setViewingPurchase(null);
+      } else if (purchaseModalOpen) {
+        setPurchaseModalOpen(false);
+      } else if (detailIngredient) {
+        detailAbortRef.current?.abort();
+        setDetailIngredient(null);
+      }
+      setFormError("");
+    }
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [
+    recipeModalOpen,
+    supplierModalOpen,
+    wasteModalOpen,
+    viewingPurchase,
+    purchaseModalOpen,
+    ingredientModalOpen,
+    stockModalOpen,
+    detailIngredient,
+  ]);
 
   // Open ingredient detail & load history
   async function openIngredientDetail(ing) {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+
     setDetailIngredient(ing);
+    setIngredientHistory([]);
     try {
-      const res = await fetch(`/api/restaurant/inventory/ingredients/${ing._id}/stock`);
+      const res = await fetch(`/api/restaurant/inventory/ingredients/${ing._id}/stock`, {
+        signal: controller.signal,
+      });
       const data = await parseResponse(res);
+      if (controller.signal.aborted) return;
       if (data.success) {
         setDetailIngredient(data.ingredient);
         setIngredientHistory(data.history || []);
+      } else {
+        setError(data.message || "Failed to load ingredient history.");
       }
-    } catch (e) {
-      console.error(e);
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        setError(err?.message || "Failed to load ingredient history.");
+      }
     }
   }
 
-  // Open Add/Remove stock modal for an ingredient
+  // Open Add/Remove stock modal for an ingredient (keeps detailIngredient independent)
   function handleOpenStockModal(ing, type = "add") {
-    setDetailIngredient(ing);
+    setFormError("");
+    setStockIngredient(ing);
     setStockActionType(type);
     setStockForm({
       quantity: "",
       purchaseCost: "",
       supplier: ing.supplierName || "",
       reason: "Used",
-      date: new Date().toISOString().split("T")[0],
+      date: getTodayIST(),
       notes: "",
     });
     setStockModalOpen(true);
@@ -203,10 +329,15 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
   // Save stock adjustment
   async function handleSaveStock(e) {
     e.preventDefault();
-    if (!detailIngredient || !stockForm.quantity || Number(stockForm.quantity) <= 0) return;
+    if (!stockIngredient || !stockForm.quantity || Number(stockForm.quantity) <= 0 || submitting) {
+      return;
+    }
 
+    const target = stockIngredient;
+    setFormError("");
+    setSubmitting(true);
     try {
-      const res = await fetch(`/api/restaurant/inventory/ingredients/${detailIngredient._id}/stock`, {
+      const res = await fetch(`/api/restaurant/inventory/ingredients/${target._id}/stock`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -223,21 +354,27 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       const data = await parseResponse(res);
       if (data.success) {
         setStockModalOpen(false);
+        setStockIngredient(null);
         loadData(true);
-        if (detailIngredient) {
-          openIngredientDetail(detailIngredient);
+        if (detailIngredient && detailIngredient._id === target._id) {
+          openIngredientDetail(target);
         }
       } else {
-        alert(data.message || "Failed to update stock");
+        setFormError(data.message || "Failed to update stock.");
       }
     } catch (err) {
-      console.error("Stock adjust error:", err);
+      setFormError(err?.message || "Failed to update stock.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   // Add / Edit Ingredient Submit
   async function handleSaveIngredient(e) {
     e.preventDefault();
+    if (submitting) return;
+    setFormError("");
+    setSubmitting(true);
     try {
       const url = editingIngredient
         ? `/api/restaurant/inventory/ingredients/${editingIngredient._id}`
@@ -263,61 +400,86 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
         setEditingIngredient(null);
         loadData(true);
       } else {
-        alert(data.message || "Failed to save ingredient");
+        setFormError(data.message || "Failed to save ingredient.");
       }
     } catch (err) {
-      console.error(err);
+      setFormError(err?.message || "Failed to save ingredient.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   // Delete ingredient
   async function handleDeleteIngredient(id) {
     if (!confirm("Are you sure you want to delete this ingredient?")) return;
+    setError("");
     try {
       const res = await fetch(`/api/restaurant/inventory/ingredients/${id}`, { method: "DELETE" });
       const data = await parseResponse(res);
       if (data.success) {
         if (detailIngredient?._id === id) setDetailIngredient(null);
+        if (stockIngredient?._id === id) {
+          setStockModalOpen(false);
+          setStockIngredient(null);
+        }
         loadData(true);
       } else {
-        alert(data.message || "Failed to delete");
+        setError(data.message || "Failed to delete ingredient.");
       }
     } catch (err) {
-      console.error(err);
+      setError(err?.message || "Failed to delete ingredient.");
     }
   }
 
   // Save Supplier
   async function handleSaveSupplier(e) {
     e.preventDefault();
+    if (submitting) return;
+    setFormError("");
+    setSubmitting(true);
     try {
       const url = editingSupplier
         ? `/api/restaurant/inventory/suppliers/${editingSupplier._id}`
         : "/api/restaurant/inventory/suppliers";
       const method = editingSupplier ? "PUT" : "POST";
 
+      const payload = {
+        name: supplierForm.name,
+        phone: supplierForm.phone,
+        whatsapp: supplierForm.whatsapp,
+        email: supplierForm.email,
+        address: supplierForm.address,
+        items: supplierForm.items,
+        notes: supplierForm.notes,
+      };
+
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(supplierForm),
+        body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const data = await parseResponse(res);
       if (data.success) {
         setSupplierModalOpen(false);
         setEditingSupplier(null);
         loadData(true);
       } else {
-        alert(data.message || "Failed to save supplier");
+        setFormError(data.message || "Failed to save supplier.");
       }
     } catch (err) {
-      console.error(err);
+      setFormError(err?.message || "Failed to save supplier.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   // Record Waste
   async function handleSaveWaste(e) {
     e.preventDefault();
+    if (submitting) return;
+    setFormError("");
+    setSubmitting(true);
     try {
       const res = await fetch("/api/restaurant/inventory/waste", {
         method: "POST",
@@ -332,21 +494,26 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
           ingredient: "",
           quantity: "",
           reason: "Spoiled",
-          date: new Date().toISOString().split("T")[0],
+          date: getTodayIST(),
           notes: "",
         });
         loadData(true);
       } else {
-        alert(data.message || "Failed to record waste");
+        setFormError(data.message || "Failed to record waste.");
       }
     } catch (err) {
-      console.error(err);
+      setFormError(err?.message || "Failed to record waste.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   // Save Purchase
   async function handleSavePurchase(e) {
     e.preventDefault();
+    if (submitting) return;
+    setFormError("");
+    setSubmitting(true);
     try {
       const calculatedTotal = purchaseForm.items.reduce(
         (sum, item) => sum + (Number(item.quantity) * Number(item.unitCost) || 0),
@@ -362,20 +529,23 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
         }),
       });
 
-      const data = await res.json();
+      const data = await parseResponse(res);
       if (data.success) {
         setPurchaseModalOpen(false);
         loadData(true);
       } else {
-        alert(data.message || "Failed to save purchase");
+        setFormError(data.message || "Failed to save purchase.");
       }
     } catch (err) {
-      console.error(err);
+      setFormError(err?.message || "Failed to save purchase.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   // Open recipe editor for a product
   function openRecipeEditor(product) {
+    setFormError("");
     setSelectedProductRecipe(product);
     const existing = recipes.find((r) => r.product?._id === product._id || r.product === product._id);
 
@@ -397,14 +567,16 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
   // Save recipe
   async function handleSaveRecipe(e) {
     e.preventDefault();
-    if (!selectedProductRecipe) return;
+    if (!selectedProductRecipe || submitting) return;
 
     const validItems = recipeFormItems.filter((i) => i.ingredient && Number(i.quantity) > 0);
     if (validItems.length === 0) {
-      alert("Please add at least one ingredient to the recipe");
+      setFormError("Please add at least one ingredient to the recipe.");
       return;
     }
 
+    setFormError("");
+    setSubmitting(true);
     try {
       const res = await fetch("/api/restaurant/inventory/recipes", {
         method: "POST",
@@ -415,15 +587,17 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
         }),
       });
 
-      const data = await res.json();
+      const data = await parseResponse(res);
       if (data.success) {
         setRecipeModalOpen(false);
         loadData(true);
       } else {
-        alert(data.message || "Failed to save recipe");
+        setFormError(data.message || "Failed to save recipe.");
       }
     } catch (err) {
-      console.error(err);
+      setFormError(err?.message || "Failed to save recipe.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -466,12 +640,42 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
         <button
           onClick={() => loadData(false)}
           disabled={refreshing || loading}
-          className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-bold text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-white/10 transition shadow-2xs cursor-pointer disabled:opacity-50"
+          className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-white dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-bold text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-white/10 transition shadow-2xs cursor-pointer disabled:opacity-50"
         >
           <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
           <span>Sync Stock</span>
         </button>
       </div>
+
+      {/* ── GLOBAL ERROR BANNER ─────────────────────────────────────── */}
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start sm:items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-800 dark:text-rose-200 text-xs font-semibold"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle size={15} className="shrink-0 text-rose-600 dark:text-rose-400" />
+            <span className="break-words">{error}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => loadData(false)}
+              className="px-2.5 py-1.5 min-h-[32px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] transition cursor-pointer"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => setError("")}
+              aria-label="Dismiss error"
+              className="p-1.5 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-rose-100 dark:hover:bg-rose-900/40 text-rose-700 dark:text-rose-300 transition cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── 6 MAIN INVENTORY TABS ───────────────────────────────────── */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
@@ -489,9 +693,9 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                 isActive
-                  ? "bg-orange-500 text-white shadow-xs"
+                  ? "bg-orange-600 text-white shadow-xs"
                   : "bg-white dark:bg-white/5 border border-stone-200/80 dark:border-white/10 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-white/10"
               }`}
             >
@@ -591,7 +795,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
 
                     <button
                       onClick={() => handleOpenStockModal(ing, "add")}
-                      className="px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
+                      className="px-3.5 py-2 min-h-[38px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
                     >
                       Restock
                     </button>
@@ -641,10 +845,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     </div>
 
                     <span className="text-[11px] text-stone-400 shrink-0">
-                      {new Date(act.date).toLocaleDateString([], {
-                        month: "short",
-                        day: "numeric",
-                      })}
+                      {formatDateIST(act.date, { month: "short", day: "numeric" })}
                     </span>
                   </div>
                 ))}
@@ -672,6 +873,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
 
             <button
               onClick={() => {
+                setFormError("");
                 setEditingIngredient(null);
                 setIngredientForm({
                   name: "",
@@ -684,7 +886,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                 });
                 setIngredientModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer w-fit"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer w-fit"
             >
               <Plus size={14} />
               <span>Add Ingredient</span>
@@ -704,7 +906,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
               />
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto">
               {[
                 { id: "all", label: "All" },
                 { id: "good", label: "Good" },
@@ -714,9 +916,9 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                 <button
                   key={pill.id}
                   onClick={() => setIngredientFilter(pill.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                  className={`px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                     ingredientFilter === pill.id
-                      ? "bg-orange-500 text-white shadow-xs"
+                      ? "bg-orange-600 text-white shadow-xs"
                       : "bg-stone-100 dark:bg-white/5 text-stone-600 dark:text-stone-400 hover:bg-stone-200 dark:hover:bg-white/10"
                   }`}
                 >
@@ -790,13 +992,14 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => handleOpenStockModal(ing, "add")}
-                              className="px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300 font-bold text-xs transition"
+                              className="px-2.5 py-1.5 min-h-[36px] rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300 font-bold text-xs transition cursor-pointer"
                             >
                               Add Stock
                             </button>
 
                             <button
                               onClick={() => {
+                                setFormError("");
                                 setEditingIngredient(ing);
                                 setIngredientForm({
                                   name: ing.name,
@@ -809,16 +1012,18 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                                 });
                                 setIngredientModalOpen(true);
                               }}
-                              className="p-1.5 rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 transition"
+                              className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 transition cursor-pointer"
                               title="Edit Ingredient"
+                              aria-label={`Edit ${ing.name}`}
                             >
                               <Edit2 size={13} />
                             </button>
 
                             <button
                               onClick={() => handleDeleteIngredient(ing._id)}
-                              className="p-1.5 rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-stone-400 hover:text-rose-500 transition"
+                              className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-stone-400 hover:text-rose-500 transition cursor-pointer"
                               title="Delete Ingredient"
+                              aria-label={`Delete ${ing.name}`}
                             >
                               <Trash2 size={13} />
                             </button>
@@ -851,26 +1056,29 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
 
             <button
               onClick={() => {
+                setFormError("");
+                const defaultQty = 10;
+                const defaultUnitCost = Number(ingredients[0]?.costPerUnit) || 0;
                 setPurchaseForm({
                   supplierName: "",
                   supplierId: "",
-                  date: new Date().toISOString().split("T")[0],
+                  date: getTodayIST(),
                   status: "received",
                   notes: "",
                   items: [
                     {
                       ingredient: ingredients[0]?._id || "",
                       name: ingredients[0]?.name || "",
-                      quantity: 10,
+                      quantity: defaultQty,
                       unit: ingredients[0]?.unit || "pieces",
-                      unitCost: ingredients[0]?.costPerUnit || 10,
-                      totalCost: 100,
+                      unitCost: defaultUnitCost,
+                      totalCost: defaultQty * defaultUnitCost,
                     },
                   ],
                 });
                 setPurchaseModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer w-fit"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer w-fit"
             >
               <Plus size={14} />
               <span>New Purchase</span>
@@ -903,7 +1111,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                         onClick={() => setViewingPurchase(pur)}
                       >
                         <td className="py-3.5 px-4 font-semibold text-stone-800 dark:text-stone-200">
-                          {new Date(pur.date).toLocaleDateString([], {
+                          {formatDateIST(pur.date, {
                             year: "numeric",
                             month: "short",
                             day: "numeric",
@@ -942,7 +1150,8 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                               e.stopPropagation();
                               setViewingPurchase(pur);
                             }}
-                            className="p-1.5 rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300 transition"
+                            aria-label={`View purchase from ${pur.supplierName}`}
+                            className="p-2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300 transition cursor-pointer"
                           >
                             <ChevronRight size={14} />
                           </button>
@@ -972,16 +1181,17 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
 
             <button
               onClick={() => {
+                setFormError("");
                 setWasteForm({
                   ingredient: ingredients[0]?._id || "",
                   quantity: "",
                   reason: "Spoiled",
-                  date: new Date().toISOString().split("T")[0],
+                  date: getTodayIST(),
                   notes: "",
                 });
                 setWasteModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer w-fit"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer w-fit"
             >
               <Plus size={14} />
               <span>Record Waste</span>
@@ -1025,7 +1235,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     {wasteRecords.map((w) => (
                       <tr key={w._id} className="hover:bg-stone-50/70 dark:hover:bg-white/[0.02]">
                         <td className="py-3 px-4 font-semibold text-stone-800 dark:text-stone-200">
-                          {new Date(w.date).toLocaleDateString([], {
+                          {formatDateIST(w.date, {
                             month: "short",
                             day: "numeric",
                           })}
@@ -1074,6 +1284,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
 
             <button
               onClick={() => {
+                setFormError("");
                 setEditingSupplier(null);
                 setSupplierForm({
                   name: "",
@@ -1086,7 +1297,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                 });
                 setSupplierModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer w-fit"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer w-fit"
             >
               <Plus size={14} />
               <span>Add Supplier</span>
@@ -1153,11 +1364,21 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => {
+                                setFormError("");
                                 setEditingSupplier(sup);
-                                setSupplierForm(sup);
+                                setSupplierForm({
+                                  name: sup.name || "",
+                                  phone: sup.phone || "",
+                                  whatsapp: sup.whatsapp || "",
+                                  email: sup.email || "",
+                                  address: sup.address || "",
+                                  items: sup.items || "",
+                                  notes: sup.notes || "",
+                                });
                                 setSupplierModalOpen(true);
                               }}
-                              className="p-1.5 rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 transition"
+                              aria-label={`Edit supplier ${sup.name}`}
+                              className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 transition cursor-pointer"
                             >
                               <Edit2 size={13} />
                             </button>
@@ -1238,7 +1459,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
 
                   <button
                     onClick={() => openRecipeEditor(prod)}
-                    className="w-full py-2 rounded-xl bg-stone-100 dark:bg-white/5 hover:bg-orange-500 hover:text-white text-stone-700 dark:text-stone-300 font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+                    className="w-full py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 hover:bg-orange-600 hover:text-white text-stone-700 dark:text-stone-300 font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <BookOpen size={13} />
                     <span>{ingCount > 0 ? "Edit Recipe" : "Set Recipe"}</span>
@@ -1254,20 +1475,38 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       {/* INGREDIENT DETAIL MODAL                                        */}
       {/* ───────────────────────────────────────────────────────────── */}
       {detailIngredient && !stockModalOpen && !ingredientModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              detailAbortRef.current?.abort();
+              setDetailIngredient(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ingredient-detail-title"
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-start justify-between pb-3 border-b border-stone-100 dark:border-white/5">
               <div>
-                <span className="text-[10px] font-extrabold uppercase text-orange-500">
+                <span className="text-[10px] font-extrabold uppercase text-orange-600 dark:text-orange-400">
                   Ingredient Details
                 </span>
-                <h3 className="text-xl font-black text-stone-900 dark:text-white mt-0.5">
+                <h3 id="ingredient-detail-title" className="text-xl font-black text-stone-900 dark:text-white mt-0.5">
                   {detailIngredient.name}
                 </h3>
               </div>
               <button
-                onClick={() => setDetailIngredient(null)}
-                className="text-stone-400 hover:text-stone-600 dark:hover:text-white p-1"
+                type="button"
+                onClick={() => {
+                  detailAbortRef.current?.abort();
+                  setDetailIngredient(null);
+                }}
+                aria-label="Close ingredient details"
+                className="text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -1295,7 +1534,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
               </div>
               <div className="p-3 rounded-xl bg-stone-50 dark:bg-white/5">
                 <span className="text-[10px] text-stone-400 font-bold uppercase block">Status</span>
-                <span className="text-xs font-black text-orange-500 uppercase mt-1 block">
+                <span className="text-xs font-black text-orange-600 dark:text-orange-400 uppercase mt-1 block">
                   {detailIngredient.status || "GOOD"}
                 </span>
               </div>
@@ -1304,14 +1543,16 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
             {/* Actions */}
             <div className="flex gap-2">
               <button
+                type="button"
                 onClick={() => handleOpenStockModal(detailIngredient, "add")}
-                className="flex-1 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs shadow-xs transition"
+                className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-xs transition cursor-pointer"
               >
                 Add Stock
               </button>
               <button
+                type="button"
                 onClick={() => handleOpenStockModal(detailIngredient, "remove")}
-                className="flex-1 py-2.5 rounded-xl bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300 font-bold text-xs transition"
+                className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300 font-bold text-xs transition cursor-pointer"
               >
                 Remove Stock
               </button>
@@ -1341,7 +1582,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                         <span className="text-stone-400 ml-2">{h.reason}</span>
                       </div>
                       <span className="text-[10px] text-stone-400">
-                        {new Date(h.date).toLocaleDateString([], { month: "short", day: "numeric" })}
+                        {formatDateIST(h.date, { month: "short", day: "numeric" })}
                       </span>
                     </div>
                   ))}
@@ -1355,36 +1596,66 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       {/* ───────────────────────────────────────────────────────────── */}
       {/* ADD / REMOVE STOCK MODAL                                       */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {stockModalOpen && detailIngredient && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+      {stockModalOpen && stockIngredient && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setStockModalOpen(false);
+              setStockIngredient(null);
+              setFormError("");
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stock-modal-title"
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-white/5">
               <div>
-                <span className="text-[10px] font-extrabold uppercase text-orange-500">
+                <span className="text-[10px] font-extrabold uppercase text-orange-600 dark:text-orange-400">
                   {stockActionType === "add" ? "Receive Stock" : "Manual Stock Removal"}
                 </span>
-                <h3 className="text-lg font-black text-stone-900 dark:text-white">
-                  {stockActionType === "add" ? "Add Stock" : "Remove Stock"}: {detailIngredient.name}
+                <h3 id="stock-modal-title" className="text-lg font-black text-stone-900 dark:text-white">
+                  {stockActionType === "add" ? "Add Stock" : "Remove Stock"}: {stockIngredient.name}
                 </h3>
               </div>
-              <button onClick={() => setStockModalOpen(false)} className="text-stone-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => {
+                  setStockModalOpen(false);
+                  setStockIngredient(null);
+                  setFormError("");
+                }}
+                aria-label="Close stock modal"
+                className="text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white cursor-pointer p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 transition"
+              >
                 <X size={18} />
               </button>
             </div>
 
+            {formError && (
+              <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-200 text-xs font-semibold">
+                {formError}
+              </div>
+            )}
+
             <form onSubmit={handleSaveStock} className="space-y-3 text-xs">
               <div>
                 <label className="font-bold text-stone-700 dark:text-stone-300 block mb-1">
-                  Quantity ({detailIngredient.unit}) *
+                  Quantity ({stockIngredient.unit}) *
                 </label>
                 <input
                   type="number"
                   step="any"
+                  min="0.001"
                   required
                   value={stockForm.quantity}
                   onChange={(e) => setStockForm({ ...stockForm, quantity: e.target.value })}
-                  placeholder={`e.g. 50 ${detailIngredient.unit}`}
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-sm font-bold text-stone-900 dark:text-white"
+                  placeholder={`e.g. 50 ${stockIngredient.unit}`}
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-sm font-bold text-stone-900 dark:text-white"
                 />
               </div>
 
@@ -1397,10 +1668,11 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     <input
                       type="number"
                       step="any"
+                      min="0"
                       value={stockForm.purchaseCost}
                       onChange={(e) => setStockForm({ ...stockForm, purchaseCost: e.target.value })}
                       placeholder="e.g. 600"
-                      className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                      className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                     />
                   </div>
 
@@ -1413,7 +1685,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                       value={stockForm.supplier}
                       onChange={(e) => setStockForm({ ...stockForm, supplier: e.target.value })}
                       placeholder="e.g. Fresh Bakery"
-                      className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                      className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                     />
                   </div>
                 </>
@@ -1425,7 +1697,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   <select
                     value={stockForm.reason}
                     onChange={(e) => setStockForm({ ...stockForm, reason: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-bold text-stone-900 dark:text-white"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-bold text-stone-900 dark:text-white"
                   >
                     <option value="Used">Used</option>
                     <option value="Damaged">Damaged</option>
@@ -1444,7 +1716,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   type="date"
                   value={stockForm.date}
                   onChange={(e) => setStockForm({ ...stockForm, date: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                 />
               </div>
 
@@ -1457,23 +1729,28 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   value={stockForm.notes}
                   onChange={(e) => setStockForm({ ...stockForm, notes: e.target.value })}
                   placeholder="e.g. Batch #4"
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                 />
               </div>
 
               <div className="pt-3 border-t border-stone-100 dark:border-white/5 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setStockModalOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold"
+                  onClick={() => {
+                    setStockModalOpen(false);
+                    setStockIngredient(null);
+                    setFormError("");
+                  }}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold shadow-xs"
+                  disabled={submitting}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
-                  {stockActionType === "add" ? "Add Stock" : "Remove Stock"}
+                  {submitting ? "Saving..." : stockActionType === "add" ? "Add Stock" : "Remove Stock"}
                 </button>
               </div>
             </form>
@@ -1485,16 +1762,45 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       {/* ADD / EDIT INGREDIENT MODAL                                    */}
       {/* ───────────────────────────────────────────────────────────── */}
       {ingredientModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setIngredientModalOpen(false);
+              setEditingIngredient(null);
+              setFormError("");
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ingredient-modal-title"
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-white/5">
-              <h3 className="text-base font-extrabold text-stone-900 dark:text-white">
+              <h3 id="ingredient-modal-title" className="text-base font-extrabold text-stone-900 dark:text-white">
                 {editingIngredient ? "Edit Ingredient" : "Add Ingredient"}
               </h3>
-              <button onClick={() => setIngredientModalOpen(false)} className="text-stone-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => {
+                  setIngredientModalOpen(false);
+                  setEditingIngredient(null);
+                  setFormError("");
+                }}
+                aria-label="Close ingredient modal"
+                className="text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white cursor-pointer p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 transition"
+              >
                 <X size={18} />
               </button>
             </div>
+
+            {formError && (
+              <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-200 text-xs font-semibold">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveIngredient} className="space-y-3 text-xs">
               <div>
@@ -1507,7 +1813,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   value={ingredientForm.name}
                   onChange={(e) => setIngredientForm({ ...ingredientForm, name: e.target.value })}
                   placeholder="e.g. Burger Bun"
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white font-semibold"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white font-semibold"
                 />
               </div>
 
@@ -1519,7 +1825,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   <select
                     value={ingredientForm.unit}
                     onChange={(e) => setIngredientForm({ ...ingredientForm, unit: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white font-semibold"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white font-semibold"
                   >
                     <option value="pieces">Pieces</option>
                     <option value="kg">Kg</option>
@@ -1541,7 +1847,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     min="0"
                     value={ingredientForm.currentStock}
                     onChange={(e) => setIngredientForm({ ...ingredientForm, currentStock: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white font-semibold"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white font-semibold"
                   />
                 </div>
               </div>
@@ -1557,7 +1863,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     min="0"
                     value={ingredientForm.minimumStock}
                     onChange={(e) => setIngredientForm({ ...ingredientForm, minimumStock: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                   />
                 </div>
 
@@ -1571,7 +1877,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     min="0"
                     value={ingredientForm.costPerUnit}
                     onChange={(e) => setIngredientForm({ ...ingredientForm, costPerUnit: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                   />
                 </div>
               </div>
@@ -1583,7 +1889,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                 <select
                   value={ingredientForm.supplier}
                   onChange={(e) => setIngredientForm({ ...ingredientForm, supplier: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                 >
                   <option value="">No Supplier Selected</option>
                   {suppliers.map((sup) => (
@@ -1597,16 +1903,21 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
               <div className="pt-3 border-t border-stone-100 dark:border-white/5 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setIngredientModalOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold"
+                  onClick={() => {
+                    setIngredientModalOpen(false);
+                    setEditingIngredient(null);
+                    setFormError("");
+                  }}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold shadow-xs"
+                  disabled={submitting}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
-                  {editingIngredient ? "Save Changes" : "Add Ingredient"}
+                  {submitting ? "Saving..." : editingIngredient ? "Save Changes" : "Add Ingredient"}
                 </button>
               </div>
             </form>
@@ -1618,16 +1929,43 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       {/* NEW PURCHASE MODAL                                             */}
       {/* ───────────────────────────────────────────────────────────── */}
       {purchaseModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setPurchaseModalOpen(false);
+              setFormError("");
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="purchase-modal-title"
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-white/5">
-              <h3 className="text-base font-extrabold text-stone-900 dark:text-white">
+              <h3 id="purchase-modal-title" className="text-base font-extrabold text-stone-900 dark:text-white">
                 Record New Purchase
               </h3>
-              <button onClick={() => setPurchaseModalOpen(false)} className="text-stone-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => {
+                  setPurchaseModalOpen(false);
+                  setFormError("");
+                }}
+                aria-label="Close purchase modal"
+                className="text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white cursor-pointer p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 transition"
+              >
                 <X size={18} />
               </button>
             </div>
+
+            {formError && (
+              <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-200 text-xs font-semibold">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSavePurchase} className="space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
@@ -1641,7 +1979,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     value={purchaseForm.supplierName}
                     onChange={(e) => setPurchaseForm({ ...purchaseForm, supplierName: e.target.value })}
                     placeholder="e.g. Fresh Bakery"
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                   />
                 </div>
 
@@ -1653,7 +1991,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     type="date"
                     value={purchaseForm.date}
                     onChange={(e) => setPurchaseForm({ ...purchaseForm, date: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                   />
                 </div>
               </div>
@@ -1667,22 +2005,22 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   <button
                     type="button"
                     onClick={() =>
-                      setPurchaseForm({
-                        ...purchaseForm,
+                      setPurchaseForm((prev) => ({
+                        ...prev,
                         items: [
-                          ...purchaseForm.items,
+                          ...prev.items,
                           {
                             ingredient: ingredients[0]?._id || "",
                             name: ingredients[0]?.name || "",
                             quantity: 1,
                             unit: ingredients[0]?.unit || "pieces",
-                            unitCost: 0,
-                            totalCost: 0,
+                            unitCost: Number(ingredients[0]?.costPerUnit) || 0,
+                            totalCost: Number(ingredients[0]?.costPerUnit) || 0,
                           },
                         ],
-                      })
+                      }))
                     }
-                    className="text-orange-600 font-bold hover:underline"
+                    className="text-orange-600 dark:text-orange-400 font-bold hover:underline px-2 py-1 min-h-[32px] cursor-pointer"
                   >
                     + Add Item
                   </button>
@@ -1697,22 +2035,28 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                       <select
                         value={item.ingredient}
                         onChange={(e) => {
-                          const selected = ingredients.find((i) => i._id === e.target.value);
-                          const newItems = [...purchaseForm.items];
-                          newItems[index] = {
-                            ...item,
-                            ingredient: e.target.value,
-                            name: selected ? selected.name : item.name,
-                            unit: selected ? selected.unit : item.unit,
-                            unitCost: selected?.costPerUnit || item.unitCost,
-                            totalCost: (selected?.costPerUnit || item.unitCost) * item.quantity,
-                          };
-                          setPurchaseForm({ ...purchaseForm, items: newItems });
+                          const value = e.target.value;
+                          const selected = ingredients.find((i) => i._id === value);
+                          setPurchaseForm((prev) => ({
+                            ...prev,
+                            items: prev.items.map((it, i) => {
+                              if (i !== index) return it;
+                              const nextUnitCost = selected?.costPerUnit ?? it.unitCost;
+                              return {
+                                ...it,
+                                ingredient: value,
+                                name: selected ? selected.name : it.name,
+                                unit: selected ? selected.unit : it.unit,
+                                unitCost: nextUnitCost,
+                                totalCost: (Number(nextUnitCost) || 0) * (Number(it.quantity) || 0),
+                              };
+                            }),
+                          }));
                         }}
-                        className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs"
+                        className="w-full px-2 py-2 min-h-[36px] rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                       >
                         {ingredients.map((ing) => (
-                          <option key={ing._id} value={ing._id}>
+                          <option key={ing._id} value={ing._id} className="bg-white dark:bg-[#161c2d] text-stone-900 dark:text-white">
                             {ing.name} ({ing.unit})
                           </option>
                         ))}
@@ -1727,12 +2071,17 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                         placeholder="Qty"
                         value={item.quantity}
                         onChange={(e) => {
-                          const newItems = [...purchaseForm.items];
-                          newItems[index].quantity = Number(e.target.value);
-                          newItems[index].totalCost = Number(e.target.value) * item.unitCost;
-                          setPurchaseForm({ ...purchaseForm, items: newItems });
+                          const qty = Number(e.target.value);
+                          setPurchaseForm((prev) => ({
+                            ...prev,
+                            items: prev.items.map((it, i) =>
+                              i === index
+                                ? { ...it, quantity: qty, totalCost: qty * (Number(it.unitCost) || 0) }
+                                : it
+                            ),
+                          }));
                         }}
-                        className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs"
+                        className="w-full px-2 py-2 min-h-[36px] rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                       />
                     </div>
 
@@ -1744,26 +2093,34 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                         placeholder="₹ Unit"
                         value={item.unitCost}
                         onChange={(e) => {
-                          const newItems = [...purchaseForm.items];
-                          newItems[index].unitCost = Number(e.target.value);
-                          newItems[index].totalCost = Number(e.target.value) * item.quantity;
-                          setPurchaseForm({ ...purchaseForm, items: newItems });
+                          const unitCost = Number(e.target.value);
+                          setPurchaseForm((prev) => ({
+                            ...prev,
+                            items: prev.items.map((it, i) =>
+                              i === index
+                                ? { ...it, unitCost, totalCost: unitCost * (Number(it.quantity) || 0) }
+                                : it
+                            ),
+                          }));
                         }}
-                        className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs"
+                        className="w-full px-2 py-2 min-h-[36px] rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                       />
                     </div>
 
-                    <div className="col-span-1 text-right">
+                    <div className="col-span-1 flex justify-end">
                       {purchaseForm.items.length > 1 && (
                         <button
                           type="button"
-                          onClick={() => {
-                            const newItems = purchaseForm.items.filter((_, i) => i !== index);
-                            setPurchaseForm({ ...purchaseForm, items: newItems });
-                          }}
-                          className="text-stone-400 hover:text-rose-500"
+                          onClick={() =>
+                            setPurchaseForm((prev) => ({
+                              ...prev,
+                              items: prev.items.filter((_, i) => i !== index),
+                            }))
+                          }
+                          aria-label={`Remove item ${index + 1}`}
+                          className="p-1.5 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-stone-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition cursor-pointer"
                         >
-                          ✕
+                          <X size={14} />
                         </button>
                       )}
                     </div>
@@ -1771,9 +2128,9 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                 ))}
               </div>
 
-              <div className="pt-2 flex justify-between font-bold text-sm">
+              <div className="pt-2 flex justify-between font-bold text-sm text-stone-900 dark:text-white">
                 <span>Total Bill Amount:</span>
-                <span className="text-orange-600">
+                <span className="text-orange-600 dark:text-orange-400">
                   ₹
                   {purchaseForm.items
                     .reduce((acc, curr) => acc + (curr.totalCost || 0), 0)
@@ -1784,16 +2141,20 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
               <div className="pt-3 border-t border-stone-100 dark:border-white/5 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setPurchaseModalOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold"
+                  onClick={() => {
+                    setPurchaseModalOpen(false);
+                    setFormError("");
+                  }}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold shadow-xs"
+                  disabled={submitting}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
-                  Save & Increase Stock
+                  {submitting ? "Saving..." : "Save & Increase Stock"}
                 </button>
               </div>
             </form>
@@ -1805,16 +2166,33 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       {/* VIEW PURCHASE DETAIL MODAL                                     */}
       {/* ───────────────────────────────────────────────────────────── */}
       {viewingPurchase && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-sm w-full shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setViewingPurchase(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="view-purchase-title"
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-sm w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-white/5">
               <div>
                 <span className="text-[10px] text-stone-400 font-bold uppercase">Purchase Invoice</span>
-                <h3 className="text-base font-black text-stone-900 dark:text-white">
+                <h3 id="view-purchase-title" className="text-base font-black text-stone-900 dark:text-white">
                   {viewingPurchase.supplierName}
                 </h3>
               </div>
-              <button onClick={() => setViewingPurchase(null)} className="text-stone-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => setViewingPurchase(null)}
+                aria-label="Close purchase invoice"
+                className="text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white cursor-pointer p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 transition"
+              >
                 <X size={18} />
               </button>
             </div>
@@ -1823,7 +2201,11 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
               <div className="flex justify-between text-stone-400">
                 <span>Date:</span>
                 <span className="font-semibold text-stone-800 dark:text-stone-200">
-                  {new Date(viewingPurchase.date).toLocaleDateString()}
+                  {formatDateIST(viewingPurchase.date, {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                  })}
                 </span>
               </div>
 
@@ -1836,12 +2218,12 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                         {item.quantity} {item.unit} × ₹{item.unitCost}
                       </span>
                     </div>
-                    <span className="font-bold">₹{item.totalCost}</span>
+                    <span className="font-bold text-stone-900 dark:text-white">₹{item.totalCost}</span>
                   </div>
                 ))}
               </div>
 
-              <div className="pt-2 border-t flex justify-between font-black text-sm">
+              <div className="pt-2 border-t border-stone-200 dark:border-white/10 flex justify-between font-black text-sm text-stone-900 dark:text-white">
                 <span>Total:</span>
                 <span>₹{(viewingPurchase.totalAmount || 0).toLocaleString()}</span>
               </div>
@@ -1854,16 +2236,43 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       {/* RECORD WASTE MODAL                                             */}
       {/* ───────────────────────────────────────────────────────────── */}
       {wasteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setWasteModalOpen(false);
+              setFormError("");
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="waste-modal-title"
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-white/5">
-              <h3 className="text-base font-extrabold text-stone-900 dark:text-white">
+              <h3 id="waste-modal-title" className="text-base font-extrabold text-stone-900 dark:text-white">
                 Record Ingredient Waste
               </h3>
-              <button onClick={() => setWasteModalOpen(false)} className="text-stone-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => {
+                  setWasteModalOpen(false);
+                  setFormError("");
+                }}
+                aria-label="Close waste modal"
+                className="text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white cursor-pointer p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 transition"
+              >
                 <X size={18} />
               </button>
             </div>
+
+            {formError && (
+              <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-200 text-xs font-semibold">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveWaste} className="space-y-3 text-xs">
               <div>
@@ -1874,7 +2283,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   required
                   value={wasteForm.ingredient}
                   onChange={(e) => setWasteForm({ ...wasteForm, ingredient: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-[#161c2d] border border-stone-200 dark:border-white/10 text-xs font-semibold text-stone-900 dark:text-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)] [&>option]:bg-white [&>option]:text-stone-900 dark:[&>option]:bg-[#161c2d] dark:[&>option]:text-white"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-[#161c2d] border border-stone-200 dark:border-white/10 text-xs font-semibold text-stone-900 dark:text-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)] [&>option]:bg-white [&>option]:text-stone-900 dark:[&>option]:bg-[#161c2d] dark:[&>option]:text-white"
                 >
                   <option value="" className="bg-white dark:bg-[#161c2d] text-stone-900 dark:text-white">Select ingredient...</option>
                   {ingredients.map((ing) => (
@@ -1898,7 +2307,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     value={wasteForm.quantity}
                     onChange={(e) => setWasteForm({ ...wasteForm, quantity: e.target.value })}
                     placeholder="e.g. 2"
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-semibold text-stone-900 dark:text-white"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-semibold text-stone-900 dark:text-white"
                   />
                 </div>
 
@@ -1909,7 +2318,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   <select
                     value={wasteForm.reason}
                     onChange={(e) => setWasteForm({ ...wasteForm, reason: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-[#161c2d] border border-stone-200 dark:border-white/10 text-xs font-semibold text-stone-900 dark:text-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)] [&>option]:bg-white [&>option]:text-stone-900 dark:[&>option]:bg-[#161c2d] dark:[&>option]:text-white"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-[#161c2d] border border-stone-200 dark:border-white/10 text-xs font-semibold text-stone-900 dark:text-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)] [&>option]:bg-white [&>option]:text-stone-900 dark:[&>option]:bg-[#161c2d] dark:[&>option]:text-white"
                   >
                     <option value="Spoiled" className="bg-white dark:bg-[#161c2d] text-stone-900 dark:text-white">Spoiled</option>
                     <option value="Expired" className="bg-white dark:bg-[#161c2d] text-stone-900 dark:text-white">Expired</option>
@@ -1930,23 +2339,27 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   value={wasteForm.notes}
                   onChange={(e) => setWasteForm({ ...wasteForm, notes: e.target.value })}
                   placeholder="e.g. Freezer power outage"
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                 />
               </div>
 
               <div className="pt-3 border-t border-stone-100 dark:border-white/5 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setWasteModalOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold"
+                  onClick={() => {
+                    setWasteModalOpen(false);
+                    setFormError("");
+                  }}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold shadow-xs"
+                  disabled={submitting}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
-                  Record & Reduce Stock
+                  {submitting ? "Saving..." : "Record & Reduce Stock"}
                 </button>
               </div>
             </form>
@@ -1958,16 +2371,45 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       {/* ADD / EDIT SUPPLIER MODAL                                      */}
       {/* ───────────────────────────────────────────────────────────── */}
       {supplierModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setSupplierModalOpen(false);
+              setEditingSupplier(null);
+              setFormError("");
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="supplier-modal-title"
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-white/5">
-              <h3 className="text-base font-extrabold text-stone-900 dark:text-white">
+              <h3 id="supplier-modal-title" className="text-base font-extrabold text-stone-900 dark:text-white">
                 {editingSupplier ? "Edit Supplier" : "Add Supplier"}
               </h3>
-              <button onClick={() => setSupplierModalOpen(false)} className="text-stone-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => {
+                  setSupplierModalOpen(false);
+                  setEditingSupplier(null);
+                  setFormError("");
+                }}
+                aria-label="Close supplier modal"
+                className="text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white cursor-pointer p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 transition"
+              >
                 <X size={18} />
               </button>
             </div>
+
+            {formError && (
+              <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-200 text-xs font-semibold">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveSupplier} className="space-y-3 text-xs">
               <div>
@@ -1980,7 +2422,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   value={supplierForm.name}
                   onChange={(e) => setSupplierForm({ ...supplierForm, name: e.target.value })}
                   placeholder="e.g. Fresh Bakery"
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-semibold"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-semibold text-stone-900 dark:text-white"
                 />
               </div>
 
@@ -1995,7 +2437,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     value={supplierForm.phone}
                     onChange={(e) => setSupplierForm({ ...supplierForm, phone: e.target.value })}
                     placeholder="98XXXXXXXX"
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                   />
                 </div>
 
@@ -2008,7 +2450,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     value={supplierForm.whatsapp}
                     onChange={(e) => setSupplierForm({ ...supplierForm, whatsapp: e.target.value })}
                     placeholder="WhatsApp number"
-                    className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs"
+                    className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                   />
                 </div>
               </div>
@@ -2022,7 +2464,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   value={supplierForm.items}
                   onChange={(e) => setSupplierForm({ ...supplierForm, items: e.target.value })}
                   placeholder="e.g. Burger Buns, Sandwich Bread"
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                 />
               </div>
 
@@ -2035,23 +2477,28 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                   value={supplierForm.address}
                   onChange={(e) => setSupplierForm({ ...supplierForm, address: e.target.value })}
                   placeholder="Street / Market location"
-                  className="w-full px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs"
+                  className="w-full px-3 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                 />
               </div>
 
               <div className="pt-3 border-t border-stone-100 dark:border-white/5 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setSupplierModalOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold"
+                  onClick={() => {
+                    setSupplierModalOpen(false);
+                    setEditingSupplier(null);
+                    setFormError("");
+                  }}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold shadow-xs"
+                  disabled={submitting}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
-                  Save Supplier
+                  {submitting ? "Saving..." : "Save Supplier"}
                 </button>
               </div>
             </form>
@@ -2063,19 +2510,46 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
       {/* RECIPE BUILDER MODAL (Connect Dish to Ingredients)            */}
       {/* ───────────────────────────────────────────────────────────── */}
       {recipeModalOpen && selectedProductRecipe && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setRecipeModalOpen(false);
+              setFormError("");
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="recipe-modal-title"
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-white/5">
               <div>
-                <span className="text-[10px] text-orange-500 font-bold uppercase">Recipe Setup</span>
-                <h3 className="text-base font-black text-stone-900 dark:text-white">
+                <span className="text-[10px] text-orange-600 dark:text-orange-400 font-bold uppercase">Recipe Setup</span>
+                <h3 id="recipe-modal-title" className="text-base font-black text-stone-900 dark:text-white">
                   {selectedProductRecipe.name}
                 </h3>
               </div>
-              <button onClick={() => setRecipeModalOpen(false)} className="text-stone-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => {
+                  setRecipeModalOpen(false);
+                  setFormError("");
+                }}
+                aria-label="Close recipe modal"
+                className="text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white cursor-pointer p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-white/10 transition"
+              >
                 <X size={18} />
               </button>
             </div>
+
+            {formError && (
+              <div role="alert" className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-200 text-xs font-semibold">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveRecipe} className="space-y-3 text-xs">
               <div className="flex justify-between items-center">
@@ -2085,8 +2559,8 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                 <button
                   type="button"
                   onClick={() =>
-                    setRecipeFormItems([
-                      ...recipeFormItems,
+                    setRecipeFormItems((prev) => [
+                      ...prev,
                       {
                         ingredient: ingredients[0]?._id || "",
                         ingredientName: ingredients[0]?.name || "",
@@ -2095,7 +2569,7 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                       },
                     ])
                   }
-                  className="text-orange-600 font-bold hover:underline"
+                  className="text-orange-600 dark:text-orange-400 font-bold hover:underline px-2 py-1 min-h-[32px] cursor-pointer"
                 >
                   + Add Ingredient
                 </button>
@@ -2110,55 +2584,62 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
                     <select
                       value={item.ingredient}
                       onChange={(e) => {
-                        const sel = ingredients.find((i) => i._id === e.target.value);
-                        const newItems = [...recipeFormItems];
-                        newItems[index] = {
-                          ...item,
-                          ingredient: e.target.value,
-                          ingredientName: sel ? sel.name : item.ingredientName,
-                          unit: sel ? sel.unit : item.unit,
-                        };
-                        setRecipeFormItems(newItems);
+                        const value = e.target.value;
+                        const sel = ingredients.find((i) => i._id === value);
+                        setRecipeFormItems((prev) =>
+                          prev.map((it, i) =>
+                            i === index
+                              ? {
+                                  ...it,
+                                  ingredient: value,
+                                  ingredientName: sel ? sel.name : it.ingredientName,
+                                  unit: sel ? sel.unit : it.unit,
+                                }
+                              : it
+                          )
+                        );
                       }}
-                      className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs"
+                      className="w-full px-2 py-2 min-h-[36px] rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs text-stone-900 dark:text-white"
                     >
-                      <option value="">Select ingredient...</option>
+                      <option value="" className="bg-white dark:bg-[#161c2d] text-stone-900 dark:text-white">Select ingredient...</option>
                       {ingredients.map((ing) => (
-                        <option key={ing._id} value={ing._id}>
+                        <option key={ing._id} value={ing._id} className="bg-white dark:bg-[#161c2d] text-stone-900 dark:text-white">
                           {ing.name} ({ing.unit})
                         </option>
                       ))}
                     </select>
                   </div>
 
-                  <div className="col-span-5 flex items-center gap-1">
+                  <div className="col-span-5 flex items-center gap-1.5 min-w-0">
                     <input
                       type="number"
                       min="0.001"
                       step="any"
                       value={item.quantity}
                       onChange={(e) => {
-                        const newItems = [...recipeFormItems];
-                        newItems[index].quantity = Number(e.target.value);
-                        setRecipeFormItems(newItems);
+                        const qty = Number(e.target.value);
+                        setRecipeFormItems((prev) =>
+                          prev.map((it, i) => (i === index ? { ...it, quantity: qty } : it))
+                        );
                       }}
-                      className="w-16 px-2 py-1.5 rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs font-bold text-center"
+                      className="w-24 min-w-[5rem] px-2.5 py-2 min-h-[36px] rounded-lg bg-white dark:bg-white/10 border border-stone-200 dark:border-white/10 text-xs font-bold text-center text-stone-900 dark:text-white"
                     />
                     <span className="text-[11px] text-stone-500 font-semibold truncate">
                       {item.unit}
                     </span>
                   </div>
 
-                  <div className="col-span-1 text-right">
+                  <div className="col-span-1 flex justify-end">
                     {recipeFormItems.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setRecipeFormItems(recipeFormItems.filter((_, i) => i !== index));
-                        }}
-                        className="text-stone-400 hover:text-rose-500"
+                        onClick={() =>
+                          setRecipeFormItems((prev) => prev.filter((_, i) => i !== index))
+                        }
+                        aria-label={`Remove recipe ingredient ${index + 1}`}
+                        className="p-1.5 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-stone-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition cursor-pointer"
                       >
-                        ✕
+                        <X size={14} />
                       </button>
                     )}
                   </div>
@@ -2168,16 +2649,20 @@ export default function InventoryWorkspace({ restaurantName = "" }) {
               <div className="pt-3 border-t border-stone-100 dark:border-white/5 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setRecipeModalOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold"
+                  onClick={() => {
+                    setRecipeModalOpen(false);
+                    setFormError("");
+                  }}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold shadow-xs"
+                  disabled={submitting}
+                  className="flex-1 py-2.5 min-h-[40px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
-                  Save Recipe
+                  {submitting ? "Saving..." : "Save Recipe"}
                 </button>
               </div>
             </form>

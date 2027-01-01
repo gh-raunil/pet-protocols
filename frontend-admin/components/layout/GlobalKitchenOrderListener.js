@@ -2,15 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { playChime } from "@/lib/soundChimes";
-import { Bell, ArrowRight, X, Sparkles, ChefHat, Truck, MapPin } from "lucide-react";
+import { Bell, ArrowRight, X, ChefHat, Truck, MapPin } from "lucide-react";
 import { useWebPush } from "@/hooks/useWebPush";
 
 export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
   const { data: session, status } = useSession();
   const router = useRouter();
-  const pathname = usePathname();
+  const userId = session?.user?.id;
+  const userEmail = session?.user?.email;
+  const userRole = session?.user?.role;
+  const isAuthorizedPoller =
+    userRole === "restaurant_admin" || userRole === "admin" || userRole === "staff";
 
   const isDeliveryStaff =
     session?.user?.role === "staff" &&
@@ -40,17 +44,30 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
   }, [status, isPushSupported, pushPermission, isPushSubscribed]);
 
   useEffect(() => {
-    // Only poll if user is authenticated as restaurant admin / admin
-    if (status !== "authenticated" || !session?.user) return;
+    // Only poll if user is authenticated as restaurant admin / admin / staff
+    if (status !== "authenticated" || !isAuthorizedPoller) return;
 
     let isMounted = true;
+    let inFlight = false;
+    let activeController = null;
 
     async function checkNewOrders() {
+      if (!isMounted || inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+
+      inFlight = true;
+      const controller = new AbortController();
+      activeController = controller;
+
       try {
-        const today = new Date().toISOString().split("T")[0];
-        const res = await fetch(`/api/restaurant/orders?status=pending&date=${today}`);
-        if (!res.ok) return;
+        // Use IST local date (en-CA yields YYYY-MM-DD) so 00:00–05:29 IST doesn't query yesterday's UTC date
+        const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const res = await fetch(`/api/restaurant/orders?status=pending&date=${today}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok || !isMounted) return;
         const data = await res.json();
+        if (!isMounted) return;
 
         if (data.success && Array.isArray(data.orders)) {
           const currentCount = data.orders.length;
@@ -88,7 +105,10 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
             const newest = newOrders[0];
 
             // Check if user has sound alerts enabled in local settings (default true)
-            const soundEnabled = localStorage.getItem("pet_kitchen_sound_alerts") !== "false";
+            let soundEnabled = true;
+            try {
+              soundEnabled = localStorage.getItem("pet_kitchen_sound_alerts") !== "false";
+            } catch (e) {}
             if (soundEnabled) {
               playChime(null, 1.0); // Loud high-fidelity chime
             }
@@ -111,37 +131,54 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
           }
         }
       } catch (err) {
-        // Silent error handling for background polling
+        // Silent error handling for background polling and aborts
+      } finally {
+        if (activeController === controller) {
+          activeController = null;
+        }
+        inFlight = false;
       }
     }
 
     // Run initial check
     checkNewOrders();
 
-    // Event listener to immediately re-check on order respond or window focus
+    // Event listener to immediately re-check on order respond, visibility return, or window focus
     function handleImmediateCheck() {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       checkNewOrders();
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        checkNewOrders();
+      }
     }
 
     if (typeof window !== "undefined") {
       window.addEventListener("pet_protocols_refresh_pending_orders", handleImmediateCheck);
       window.addEventListener("pet_protocols_order_responded", handleImmediateCheck);
       window.addEventListener("focus", handleImmediateCheck);
+      document.addEventListener("visibilitychange", handleVisibilityChange);
     }
 
-    // Poll every 8 seconds
+    // Poll every 8 seconds (skipped while tab is hidden)
     const interval = setInterval(checkNewOrders, 8000);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
+      if (activeController) {
+        activeController.abort();
+      }
       if (typeof window !== "undefined") {
         window.removeEventListener("pet_protocols_refresh_pending_orders", handleImmediateCheck);
         window.removeEventListener("pet_protocols_order_responded", handleImmediateCheck);
         window.removeEventListener("focus", handleImmediateCheck);
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
     };
-  }, [status, session, onPendingCountChange]);
+  }, [status, isAuthorizedPoller, userId, userEmail, userRole, onPendingCountChange]);
 
   if (!activeAlert && !showPushPrompt) return null;
 
@@ -199,7 +236,7 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
                   e.stopPropagation();
                   setActiveAlert(null);
                 }}
-                className="p-1.5 rounded-lg bg-black/20 hover:bg-black/40 text-white/80 hover:text-white transition-colors"
+                className="p-1.5 rounded-lg bg-black/25 hover:bg-black/40 text-white transition-colors"
                 title="Dismiss notification"
               >
                 <X className="w-4 h-4" />
@@ -207,14 +244,14 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
             </div>
 
             {/* Content Details: Tailored for Delivery vs Kitchen */}
-            <div className="text-xs text-white/95 bg-black/20 p-2.5 rounded-xl space-y-1">
+            <div className="text-xs text-white bg-black/25 p-2.5 rounded-xl space-y-1">
               <div className="flex items-center justify-between font-bold">
                 <span className="truncate max-w-[240px]">👤 {activeAlert.customerName}</span>
-                <span className="text-sm font-extrabold text-amber-300">₹{activeAlert.totalAmount}</span>
+                <span className="text-sm font-extrabold text-white">₹{activeAlert.totalAmount}</span>
               </div>
-              <div className="flex items-center justify-between text-[11px] text-white/80">
+              <div className="flex items-center justify-between text-[11px] text-white">
                 <span className="truncate max-w-[260px] flex items-center gap-1">
-                  <MapPin size={11} className="shrink-0 text-amber-300" />
+                  <MapPin size={11} className="shrink-0 text-white" />
                   {activeAlert.deliveryAddress}
                 </span>
                 <span className="shrink-0 font-semibold">{activeAlert.paymentMethod}</span>
@@ -222,7 +259,7 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
             </div>
 
             <div className="flex items-center justify-between pt-1">
-              <span className="text-[11px] text-white/80">
+              <span className="text-[11px] text-white">
                 {isDeliveryStaff
                   ? "Click banner to open Delivery Operations"
                   : "Click banner to open in Kitchen Orders"}
@@ -235,17 +272,17 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
         </div>
       )}
 
-      {/* 2. Unobtrusive Desktop Push Notification Permission Prompt (One-time, dismissible) */}
+      {/* 2. Unobtrusive Order Notification Permission Prompt (One-time, dismissible) */}
       {showPushPrompt && !activeAlert && (
-        <div className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-[380px] z-[9990] animate-fade-in">
-          <div className="bg-zinc-900 border border-orange-500/40 text-white p-3.5 rounded-2xl shadow-xl flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="p-2 bg-orange-500/20 text-orange-400 rounded-xl shrink-0">
+        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-4 right-4 left-4 sm:left-auto sm:w-[380px] z-[9990] animate-fade-in">
+          <div className="bg-white dark:bg-zinc-900 border border-orange-300 dark:border-orange-500/40 text-stone-900 dark:text-white p-3.5 rounded-2xl shadow-xl flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="p-2 bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400 rounded-xl shrink-0">
                 <Bell className="w-4 h-4" />
               </span>
-              <div>
-                <div className="text-xs font-bold text-white">Enable Desktop Order Alerts</div>
-                <div className="text-[11px] text-zinc-400">Get alerts even if this tab is closed</div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-stone-900 dark:text-white">Enable Live Order Alerts</div>
+                <div className="text-[11px] text-stone-600 dark:text-zinc-400">Get alerts even when this tab is closed</div>
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -255,7 +292,7 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
                   await subscribePush();
                   setShowPushPrompt(false);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow transition cursor-pointer"
+                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shadow transition cursor-pointer"
               >
                 Enable
               </button>
@@ -265,7 +302,8 @@ export default function GlobalKitchenOrderListener({ onPendingCountChange }) {
                   localStorage.setItem("admin_push_prompt_dismissed", "true");
                   setShowPushPrompt(false);
                 }}
-                className="p-1 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition cursor-pointer"
+                aria-label="Dismiss alert prompt"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-500 dark:text-zinc-400 hover:text-stone-900 dark:hover:text-white transition cursor-pointer"
                 title="Dismiss"
               >
                 <X className="w-4 h-4" />

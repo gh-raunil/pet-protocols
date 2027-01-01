@@ -9,8 +9,7 @@ const ACCENT_STORAGE_KEY = "pet_protocols_accent";
  * directly into the head before initial render to prevent FOUC.
  * Kept outside 'use client' so React 19 does not log client script warnings.
  */
-export function ThemeScript() {
-  const scriptContent = `
+export const themeScriptContent = `
 (function() {
   try {
     function getCookie(name) {
@@ -44,12 +43,13 @@ export function ThemeScript() {
     }
   } catch (e) {}
 })();
-  `;
+`;
 
+export function ThemeScript() {
   return (
     <script
       id="admin-theme-initializer"
-      dangerouslySetInnerHTML={{ __html: scriptContent }}
+      dangerouslySetInnerHTML={{ __html: themeScriptContent }}
     />
   );
 }

@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800;900&family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -9,6 +8,13 @@
   --color-brand-card: var(--bg-card);
   --color-brand-border: var(--border-color);
   --color-brand-muted: var(--text-muted);
+  --color-surface-primary: var(--surface-primary);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-default: var(--border-color);
+  --color-foreground: var(--text-main);
+  --color-muted-foreground: var(--text-muted);
 
   --color-orange-50: var(--brand-accent-50, color-mix(in srgb, var(--brand-accent, #f97316) 10%, white));
   --color-orange-100: var(--brand-accent-100, color-mix(in srgb, var(--brand-accent, #f97316) 20%, white));
@@ -22,9 +28,9 @@
   --color-orange-900: var(--brand-accent-900, color-mix(in srgb, var(--brand-accent, #f97316) 40%, black));
   --color-orange-950: var(--brand-accent-950, color-mix(in srgb, var(--brand-accent, #f97316) 25%, black));
 
-  --font-jakarta: "Plus Jakarta Sans", sans-serif;
-  --font-outfit: "Plus Jakarta Sans", sans-serif;
-  --font-space-grotesk: "Space Grotesk", sans-serif;
+  --font-jakarta: var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif;
+  --font-outfit: var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif;
+  --font-space-grotesk: var(--font-plus-jakarta), "Plus Jakarta Sans", sans-serif;
 }
 
 :root {
@@ -45,6 +51,7 @@
 
 :root,
 .dark { 
+  color-scheme: dark;
   --bg-main: #07090e;
   --bg-page: #090d16;
   --bg-sub: #0d111a;
@@ -72,6 +79,7 @@
 }
 
 .light {
+  color-scheme: light;
   --bg-main: #f8fafc;
   --bg-page: #f8fafc;
   --bg-sub: #f1f5f9;
@@ -105,7 +113,7 @@
 
 html, body {
   max-width: 100vw;
-  overflow-x: hidden;
+  overflow-x: clip;
   position: relative;
 }
 
@@ -114,7 +122,7 @@ body {
   padding: 0;
   background-color: var(--bg-main);
   color: var(--text-main);
-  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-family: var(--font-plus-jakarta), 'Plus Jakarta Sans', sans-serif;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -452,7 +460,38 @@ html.dark body .scrollbar-thin-accent::-webkit-scrollbar-thumb:hover {
 .leaflet-container {
   width: 100% !important;
   height: 100% !important;
+  background-color: var(--bg-sub, #f1f5f9) !important;
+}
+
+.dark .leaflet-container {
   background-color: #141518 !important;
+}
+
+/* ── Lightweight Enter Animations (replaces unused tailwindcss-animate) ── */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes bounceIn {
+  0% { opacity: 0; transform: scale(0.92) translateY(-6px); }
+  70% { opacity: 1; transform: scale(1.02) translateY(0); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.animate-fade-in {
+  animation: fadeIn 180ms ease-out both;
+}
+
+.animate-bounce-in {
+  animation: bounceIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in,
+  .animate-bounce-in {
+    animation: none !important;
+  }
 }
 
 /* ── POS Thermal Receipt & Invoice Print Styles ─────────────────────── */

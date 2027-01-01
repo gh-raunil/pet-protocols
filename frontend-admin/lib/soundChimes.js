@@ -10,13 +10,32 @@ export const CHIME_OPTIONS = [
 
 export function getSavedChime() {
   if (typeof window === "undefined") return "bell";
-  return localStorage.getItem("pet_protocols_chime_sound") || "bell";
+  try {
+    return localStorage.getItem("pet_protocols_chime_sound") || "bell";
+  } catch {
+    return "bell";
+  }
 }
 
 export function setSavedChime(id) {
   if (typeof window !== "undefined") {
-    localStorage.setItem("pet_protocols_chime_sound", id);
+    try {
+      localStorage.setItem("pet_protocols_chime_sound", id);
+    } catch {
+      // Ignore storage errors
+    }
   }
+}
+
+let sharedAudioCtx = null;
+
+function getSharedAudioContext() {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+    sharedAudioCtx = new AudioContextClass();
+  }
+  return sharedAudioCtx;
 }
 
 export function playChime(chimeId = null, volume = 0.9) {
@@ -25,12 +44,11 @@ export function playChime(chimeId = null, volume = 0.9) {
   const id = chimeId || getSavedChime();
 
   try {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    const ctx = new AudioContext();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
 
     if (ctx.state === "suspended") {
-      ctx.resume();
+      ctx.resume().catch(() => {});
     }
 
     const now = ctx.currentTime;

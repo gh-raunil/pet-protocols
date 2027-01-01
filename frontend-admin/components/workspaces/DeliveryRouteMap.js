@@ -18,16 +18,19 @@ export default function DeliveryRouteMap({
   orderId = "",
   recipientName = "",
   initialStatus = "out_for_delivery",
+  isPickup = false,
   isManagerView = false,
   compact = true,
   isEnlarged = false,
   onToggleEnlarge = null,
+  onStatusUpdate = null,
 }) {
   return (
     <div className={isEnlarged ? "" : "w-full h-full min-h-[220px]"}>
       <LiveDeliveryMap
         orderId={orderId}
         initialStatus={initialStatus}
+        isPickup={isPickup}
         restaurant={restaurant}
         destination={destination}
         customerLocation={customerLocation}
@@ -39,6 +42,7 @@ export default function DeliveryRouteMap({
         compact={compact}
         isEnlarged={isEnlarged}
         onFullscreenChange={onToggleEnlarge}
+        onStatusUpdate={onStatusUpdate}
       />
     </div>
   );

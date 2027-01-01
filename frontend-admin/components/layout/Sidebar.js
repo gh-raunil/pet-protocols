@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
   LayoutDashboard,
@@ -25,15 +25,9 @@ import {
   ChevronRight,
   ChevronDown,
   LogOut,
-  Building,
   Store,
-  Sparkles,
-  ExternalLink,
-  CircleDot,
-  Flame,
   X,
   Star,
-  Bike,
 } from "lucide-react";
 import Tooltip from "../ui/Tooltip";
 import { useTheme } from "../ui/ThemeProvider";
@@ -49,7 +43,6 @@ export default function Sidebar({
   unrespondedCount = 0,
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const { data: session } = useSession();
   const { accentColor } = useTheme();
   const effectiveAccent = accentColor || "var(--brand-accent, #f97316)";
@@ -65,8 +58,8 @@ export default function Sidebar({
     ? [session.user.staffRole]
     : [];
 
-  const userName = session?.user?.name || (isStaff ? "Boy" : "Manager");
-  const userInitial = userName.trim().charAt(0).toUpperCase() || "B";
+  const userName = session?.user?.name || (isStaff ? "Staff" : "Manager");
+  const userInitial = userName.trim().charAt(0).toUpperCase() || "S";
 
   const [enabledFeatures, setEnabledFeatures] = useState(
     session?.user?.enabledFeatures !== undefined ? session.user.enabledFeatures : null
@@ -99,10 +92,22 @@ export default function Sidebar({
 
   useEffect(() => {
     if (!isRestaurantAdmin) return;
+    let isMounted = true;
+    let activeController = null;
+
     function refreshFeatures() {
-      fetch("/api/restaurant/settings")
-        .then((res) => res.json())
+      if (activeController) {
+        activeController.abort();
+      }
+      const controller = new AbortController();
+      activeController = controller;
+      fetch("/api/restaurant/settings", { signal: controller.signal })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return res.json();
+        })
         .then((data) => {
+          if (!isMounted || !data) return;
           if (data.success && Array.isArray(data.restaurant?.enabledFeatures)) {
             setEnabledFeatures(data.restaurant.enabledFeatures);
           }
@@ -113,6 +118,10 @@ export default function Sidebar({
     window.addEventListener("focus", refreshFeatures);
     window.addEventListener("pet_protocols_features_updated", refreshFeatures);
     return () => {
+      isMounted = false;
+      if (activeController) {
+        activeController.abort();
+      }
       window.removeEventListener("focus", refreshFeatures);
       window.removeEventListener("pet_protocols_features_updated", refreshFeatures);
     };
@@ -128,6 +137,7 @@ export default function Sidebar({
       "/inventory": "inventory",
       "/standards": "standards",
       "/offers": "offers",
+      "/feedback": "support",
       "/support": "support",
       "/analytics": "analytics",
     };
@@ -292,8 +302,6 @@ export default function Sidebar({
     window.location.href = isStaff ? "/login/staff" : "/login";
   };
 
-  const restaurantName = session?.user?.restaurantName || "Partner Kitchen";
-
   // Sidebar navigation item component
   const NavItem = ({ item }) => {
     const Icon = item.icon;
@@ -325,7 +333,7 @@ export default function Sidebar({
             className={`transition-colors ${
               isActive
                 ? "text-orange-600 dark:text-orange-400"
-                : "text-stone-400 dark:text-stone-500 group-hover:text-stone-800 dark:group-hover:text-white"
+                : "text-stone-500 dark:text-stone-400 group-hover:text-stone-800 dark:group-hover:text-white"
             }`}
           />
           {collapsed && !mobileOpen && item.alertCount > 0 && (
@@ -418,7 +426,7 @@ export default function Sidebar({
               <Tooltip content="Collapse sidebar" placement="bottom">
                 <button
                   onClick={onToggleCollapse}
-                  className="opacity-0 group-hover/header:opacity-100 p-1 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
+                  className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:outline-none p-1 rounded-lg text-stone-500 dark:text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
                   aria-label="Collapse sidebar"
                 >
                   <ChevronLeft size={16} />
@@ -433,7 +441,7 @@ export default function Sidebar({
           {navigationGroups.map((group, groupIdx) => (
             <div key={groupIdx} className="space-y-1">
               {!collapsed ? (
-                <div className="px-2 pb-1 text-[10px] font-black uppercase tracking-wider text-stone-400 dark:text-stone-500">
+                <div className="px-2 pb-1 text-[10px] font-black uppercase tracking-wider text-stone-500 dark:text-stone-400">
                   {group.title}
                 </div>
               ) : (
@@ -475,9 +483,9 @@ export default function Sidebar({
                 <>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold text-stone-900 dark:text-white truncate leading-tight">
-                      {session?.user?.name || (isStaff ? "Boy" : "Kitchen Staff")}
+                      {session?.user?.name || (isStaff ? "Team Member" : "Kitchen Staff")}
                     </div>
-                    <div className="text-[10px] text-stone-400 truncate flex items-center gap-1.5 mt-0.5">
+                    <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate flex items-center gap-1.5 mt-0.5">
                       <span>{isStaff ? (staffRoles.includes("Delivery") ? "Delivery Staff" : staffRoles.join(", ") || "Staff") : "Store Manager"}</span>
                       <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
@@ -485,7 +493,7 @@ export default function Sidebar({
                       </span>
                     </div>
                   </div>
-                  <ChevronDown size={14} className="text-stone-400 shrink-0" />
+                  <ChevronDown size={14} className="text-stone-500 dark:text-stone-400 shrink-0" />
                 </>
               )}
             </Link>
@@ -496,7 +504,7 @@ export default function Sidebar({
             <Tooltip content="Expand sidebar" placement="right">
               <button
                 onClick={onToggleCollapse}
-                className="w-full flex items-center justify-center p-2 rounded-xl text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
+                className="w-full flex items-center justify-center p-2 rounded-xl text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
                 aria-label="Expand sidebar"
               >
                 <ChevronRight size={18} />
@@ -508,7 +516,7 @@ export default function Sidebar({
 
       {/* ── MOBILE DRAWER ──────────────────────────────────────────────── */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 md:hidden flex">
           {/* Backdrop Overlay */}
           <div
             onClick={onCloseMobile}
@@ -516,7 +524,7 @@ export default function Sidebar({
           />
 
           {/* Drawer Body */}
-          <div className="relative ml-0 w-[280px] max-w-[85vw] h-full bg-white dark:bg-[#0b0f19] shadow-2xl flex flex-col justify-between p-4 border-r border-stone-200 dark:border-white/10 animate-in slide-in-from-left duration-200 font-jakarta">
+          <div className="relative ml-0 w-[280px] max-w-[85vw] h-dvh bg-white dark:bg-[#0b0f19] shadow-2xl flex flex-col justify-between p-4 border-r border-stone-200 dark:border-white/10 font-jakarta">
             {/* Drawer Header */}
             <div className="shrink-0 flex items-center justify-between pb-3 border-b border-stone-200 dark:border-white/10">
               <div className="flex items-center gap-2.5">
@@ -551,7 +559,7 @@ export default function Sidebar({
             <div className="flex-1 overflow-y-auto py-3 space-y-4 pr-1 scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
               {navigationGroups.map((group, groupIdx) => (
                 <div key={groupIdx} className="space-y-1.5">
-                  <div className="px-2 text-[10px] font-black uppercase tracking-wider text-stone-400 dark:text-stone-500">
+                  <div className="px-2 text-[10px] font-black uppercase tracking-wider text-stone-500 dark:text-stone-400">
                     {group.title}
                   </div>
                   <div className="space-y-1">

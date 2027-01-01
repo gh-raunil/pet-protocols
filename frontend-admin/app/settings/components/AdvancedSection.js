@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useSession } from "next-auth/react";
+import { useState, useEffect } from "react";
+import { toast } from "react-hot-toast";
 import {
   Cpu,
   Download,
@@ -14,14 +14,31 @@ import {
   AlertTriangle,
   Globe,
   Sliders,
-  Users,
-  Lock,
 } from "lucide-react";
 
+function escapeCSVCell(value) {
+  let str = value === null || value === undefined ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
 export default function AdvancedSection({ form, meta, onChange, onSave, onResetDefaults, saving }) {
-  const { data: session } = useSession();
   const [exporting, setExporting] = useState("");
   const [resetModalOpen, setResetModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!resetModalOpen) return;
+    function handleKeyDown(e) {
+      if (e.key === "Escape") setResetModalOpen(false);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [resetModalOpen]);
 
   const regional = form.regionalSettings || {
     currency: "INR",
@@ -44,14 +61,6 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
     convenienceFee: 0,
   };
 
-  const delivery = form.deliverySettings || {
-    serviceablePincodes: [],
-    estimatedDeliveryMinutes: 35,
-    minDeliveryMinutes: 20,
-    maxDeliveryMinutes: 60,
-    staffAssignmentMethod: "manual",
-  };
-
   function updateRegional(field, val) {
     onChange("regionalSettings", { ...regional, [field]: val });
   }
@@ -64,10 +73,6 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
     onChange("chargeSettings", { ...chargeSettings, [field]: val });
   }
 
-  function updateDelivery(field, val) {
-    onChange("deliverySettings", { ...delivery, [field]: val });
-  }
-
   // Trigger browser CSV download
   function downloadCSV(csvContent, fileName) {
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -78,31 +83,41 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function handleExportOrders() {
     try {
       setExporting("orders");
       const res = await fetch("/api/restaurant/orders");
-      const data = await res.json();
-      const orders = data.orders || [];
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.success === false) {
+        toast.error(data?.message || data?.error || "Failed to export orders.");
+        return;
+      }
+      const orders = Array.isArray(data?.orders) ? data.orders : [];
 
       const headers = ["Order ID", "Date", "Customer Name", "Phone", "Total (₹)", "Status", "Payment Method"];
-      const rows = orders.map((o) => [
-        o.orderNumber || o._id,
-        new Date(o.createdAt).toLocaleString(),
-        `"${o.customer?.name || "Guest"}"`,
-        `"${o.customer?.phone || ""}"`,
-        o.totalAmount || 0,
-        o.status || "pending",
-        o.paymentMethod || "COD",
-      ]);
+      const rows = orders.map((o) => {
+        const created = o.createdAt ? new Date(o.createdAt) : null;
+        const formattedDate =
+          created && !Number.isNaN(created.getTime()) ? created.toLocaleString() : "";
+        return [
+          o.orderId || o.orderNumber || o._id || "",
+          formattedDate,
+          o.address?.fullName || o.user?.name || o.customer?.name || "Guest",
+          o.address?.phone || o.customer?.phone || "",
+          o.totalAmount ?? 0,
+          o.status || "pending",
+          o.paymentMethod || "COD",
+        ].map(escapeCSVCell);
+      });
 
-      const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+      const csvContent = [headers.map(escapeCSVCell).join(","), ...rows.map((r) => r.join(","))].join("\n");
       downloadCSV(csvContent, `orders_export_${Date.now()}.csv`);
     } catch (err) {
       console.error("Export orders error:", err);
-      alert("Failed to export orders.");
+      toast.error("Failed to export orders.");
     } finally {
       setExporting("");
     }
@@ -112,23 +127,29 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
     try {
       setExporting("products");
       const res = await fetch("/api/restaurant/products");
-      const data = await res.json();
-      const products = data.products || [];
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.success === false) {
+        toast.error(data?.message || data?.error || "Failed to export products.");
+        return;
+      }
+      const products = Array.isArray(data?.products) ? data.products : [];
 
       const headers = ["Product Name", "Category", "Price (₹)", "Available", "Preparation Time (min)"];
-      const rows = products.map((p) => [
-        `"${p.name || ""}"`,
-        `"${p.category || ""}"`,
-        p.price || 0,
-        p.isAvailable ? "Yes" : "No",
-        p.prepTimeMinutes || 25,
-      ]);
+      const rows = products.map((p) =>
+        [
+          p.name || "",
+          p.category || "",
+          p.price ?? 0,
+          p.isAvailable ? "Yes" : "No",
+          p.preparationTime ?? p.prepTimeMinutes ?? 25,
+        ].map(escapeCSVCell)
+      );
 
-      const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+      const csvContent = [headers.map(escapeCSVCell).join(","), ...rows.map((r) => r.join(","))].join("\n");
       downloadCSV(csvContent, `dishes_export_${Date.now()}.csv`);
     } catch (err) {
       console.error("Export products error:", err);
-      alert("Failed to export products.");
+      toast.error("Failed to export products.");
     } finally {
       setExporting("");
     }
@@ -191,10 +212,16 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
               onChange={(e) => updateRegional("timezone", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs outline-none focus:border-orange-500 cursor-pointer"
             >
-              <option value="Asia/Kolkata">India — IST (UTC+5:30)</option>
-              <option value="UTC">UTC / GMT (Universal)</option>
-              <option value="America/New_York">USA — Eastern Time</option>
-              <option value="Europe/London">UK — GMT/BST</option>
+              <option value="Asia/Kolkata">Asia/Kolkata (IST, UTC+5:30) [India] 🇮🇳</option>
+              <option value="Asia/Dubai">Asia/Dubai (GST, UTC+4:00) [Gulf] 🇦🇪</option>
+              <option value="Asia/Singapore">Asia/Singapore (SGT, UTC+8:00) 🇸🇬</option>
+              <option value="Asia/Bangkok">Asia/Bangkok (ICT, UTC+7:00) 🇹🇭</option>
+              <option value="Europe/London">Europe/London (GMT/BST) 🇬🇧</option>
+              <option value="Europe/Paris">Europe/Paris (CET/CEST) 🇪🇺</option>
+              <option value="America/New_York">America/New_York (EST/EDT) 🇺🇸</option>
+              <option value="America/Chicago">America/Chicago (CST/CDT) 🇺🇸</option>
+              <option value="America/Los_Angeles">America/Los_Angeles (PST/PDT) 🇺🇸</option>
+              <option value="UTC">Coordinated Universal Time (UTC) 🌐</option>
             </select>
           </div>
 
@@ -268,7 +295,11 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
                   max="100"
                   step="0.1"
                   value={taxSettings.percentage ?? 5}
-                  onChange={(e) => updateTax("percentage", parseFloat(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const raw = parseFloat(e.target.value);
+                    const clamped = Number.isNaN(raw) ? 0 : Math.min(100, Math.max(0, raw));
+                    updateTax("percentage", clamped);
+                  }}
                   className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs outline-none focus:border-orange-500"
                 />
               </div>
@@ -296,7 +327,10 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
               type="number"
               min="0"
               value={chargeSettings.packagingFee ?? 0}
-              onChange={(e) => updateCharge("packagingFee", parseFloat(e.target.value) || 0)}
+              onChange={(e) => {
+                const raw = parseFloat(e.target.value);
+                updateCharge("packagingFee", Number.isNaN(raw) ? 0 : Math.max(0, raw));
+              }}
               className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs outline-none focus:border-orange-500"
             />
           </div>
@@ -330,7 +364,7 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
           <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700/60 space-y-1.5">
             <div className="flex items-center justify-between">
               <ImageIcon className="w-4 h-4 text-blue-500" />
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${meta?.cloudinaryConfigured ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-amber-500/15 text-amber-600 dark:text-amber-400"}`}>
                 {meta?.cloudinaryConfigured ? "Active" : "Local Storage"}
               </span>
             </div>
@@ -375,7 +409,7 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700/60 flex items-center justify-between gap-3">
+          <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white">Download Orders</div>
               <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Customer details, dates, and order amounts</div>
@@ -384,14 +418,14 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
               type="button"
               onClick={handleExportOrders}
               disabled={exporting === "orders"}
-              className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-600 text-orange-600 dark:text-orange-400 text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors shrink-0"
+              className="cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-600 text-orange-600 dark:text-orange-400 text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors shrink-0 w-fit"
             >
               <Download className="w-3.5 h-3.5" />
               {exporting === "orders" ? "Exporting..." : "Download CSV"}
             </button>
           </div>
 
-          <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700/60 flex items-center justify-between gap-3">
+          <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white">Download Menu Dishes</div>
               <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Dish names, prices, categories, and availability</div>
@@ -400,7 +434,7 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
               type="button"
               onClick={handleExportProducts}
               disabled={exporting === "products"}
-              className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-600 text-orange-600 dark:text-orange-400 text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors shrink-0"
+              className="cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-600 text-orange-600 dark:text-orange-400 text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors shrink-0 w-fit"
             >
               <Download className="w-3.5 h-3.5" />
               {exporting === "products" ? "Exporting..." : "Download CSV"}
@@ -440,11 +474,21 @@ export default function AdvancedSection({ form, meta, onChange, onSave, onResetD
 
       {/* Confirmation Modal */}
       {resetModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#10141f] border border-red-200 dark:border-red-500/40 rounded-2xl w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setResetModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reset-defaults-title"
+            className="bg-white dark:bg-[#10141f] border border-red-200 dark:border-red-500/40 rounded-2xl w-full max-w-md p-5 sm:p-6 shadow-2xl space-y-4"
+          >
             <div className="flex items-center gap-2.5 text-red-600 dark:text-red-400">
               <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h3 className="text-sm sm:text-base font-bold text-zinc-900 dark:text-white">Reset Preferences to Defaults?</h3>
+              <h3 id="reset-defaults-title" className="text-sm sm:text-base font-bold text-zinc-900 dark:text-white">Reset Preferences to Defaults?</h3>
             </div>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
               This will reset your restaurant delivery radius, tax configurations, and operational timing back to standard system defaults. Your menu dishes, orders, and restaurant photos will NOT be deleted.

@@ -1,7 +1,7 @@
 import SupportClient from "./SupportClient";
 
 export const metadata = {
-  title: "Customer Support & Inquiry Desk — पेट Protocols Kitchen",
+  title: "Customer Support & Inquiry Desk",
   description: "Order tracking lookup, customer support logs, and issue resolution.",
 };
 

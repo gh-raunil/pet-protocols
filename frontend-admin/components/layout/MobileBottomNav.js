@@ -15,7 +15,13 @@ export default function MobileBottomNav() {
   }
 
   const isStaff = session?.user?.role === "staff";
-  const staffRole = session?.user?.staffRole || "";
+  const staffRoles = Array.isArray(session?.user?.staffRoles)
+    ? session.user.staffRoles.map((r) => String(r).toLowerCase())
+    : [String(session?.user?.staffRole || "").toLowerCase()].filter(Boolean);
+  const isCashierOnly =
+    isStaff &&
+    staffRoles.some((r) => r.includes("cashier")) &&
+    !staffRoles.some((r) => r.includes("kitchen"));
 
   // Core navigation items for delivery & operations staff on mobile
   const navItems = [
@@ -32,9 +38,9 @@ export default function MobileBottomNav() {
       active: pathname === "/orders",
     },
     {
-      label: isStaff && staffRole.toLowerCase().includes("cashier") ? "Billing" : "Kitchen",
-      href: isStaff && staffRole.toLowerCase().includes("cashier") ? "/cashier" : "/kitchen",
-      icon: isStaff && staffRole.toLowerCase().includes("cashier") ? Wallet : ChefHat,
+      label: isCashierOnly ? "Billing" : "Kitchen",
+      href: isCashierOnly ? "/cashier" : "/kitchen",
+      icon: isCashierOnly ? Wallet : ChefHat,
       active: pathname === "/kitchen" || pathname === "/cashier",
     },
     {
@@ -47,7 +53,7 @@ export default function MobileBottomNav() {
 
   return (
     <nav
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0b0f19]/95 backdrop-blur-md border-t border-stone-200/80 dark:border-white/10 px-2 pt-1 pb-[env(safe-area-inset-bottom,8px)] shadow-lg"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0b0f19]/95 backdrop-blur-md border-t border-stone-200/80 dark:border-white/10 px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] shadow-lg"
       aria-label="Mobile Navigation"
     >
       <div className="flex items-center justify-around max-w-lg mx-auto">
@@ -61,7 +67,7 @@ export default function MobileBottomNav() {
               href={item.href}
               className={`flex-1 min-h-[46px] flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all cursor-pointer active:scale-95 ${
                 isActive
-                  ? "text-[#ff5e00] dark:text-[#ff5e00] font-bold"
+                  ? "text-[var(--brand-accent,#f97316)] font-bold"
                   : "text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200 font-medium"
               }`}
             >
@@ -75,7 +81,7 @@ export default function MobileBottomNav() {
                 <Icon
                   size={19}
                   strokeWidth={isActive ? 2.5 : 2}
-                  className={isActive ? "text-[#ff5e00]" : "text-stone-500 dark:text-stone-400"}
+                  className={isActive ? "text-[var(--brand-accent,#f97316)]" : "text-stone-500 dark:text-stone-400"}
                 />
               </div>
               <span className="text-[10px] tracking-tight leading-tight mt-0.5">

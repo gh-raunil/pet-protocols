@@ -14,7 +14,7 @@ const COLOR_PRESETS = [
 ];
 
 export default function AppearanceSection({ form, onChange, onSave, saving }) {
-  const { theme, themeMode, setThemeMode, accentColor, setAccentColor } = useTheme();
+  const { themeMode, setThemeMode, accentColor, setAccentColor } = useTheme();
 
   const appearance = form.appearance || {
     primaryColor: accentColor || "#f97316",
@@ -34,24 +34,21 @@ export default function AppearanceSection({ form, onChange, onSave, saving }) {
       label: "Light",
       desc: "A bright dashboard",
       icon: Sun,
-      iconClass: "text-amber-500",
-      previewBg: "bg-zinc-100 border-zinc-200",
+      iconClass: "text-amber-600 dark:text-amber-400",
     },
     {
       id: "dark",
       label: "Dark",
       desc: "A dark dashboard",
       icon: Moon,
-      iconClass: "text-indigo-400",
-      previewBg: "bg-zinc-900 border-zinc-800",
+      iconClass: "text-indigo-600 dark:text-indigo-400",
     },
     {
       id: "system",
       label: "System",
       desc: "Use your device setting",
       icon: Laptop,
-      iconClass: "text-blue-500",
-      previewBg: "bg-gradient-to-r from-zinc-100 to-zinc-900 border-zinc-400",
+      iconClass: "text-blue-600 dark:text-blue-400",
     },
   ];
 
@@ -104,7 +101,7 @@ export default function AppearanceSection({ form, onChange, onSave, saving }) {
                     <span className="w-2 h-2 rounded-full bg-orange-500 shadow-xs shadow-orange-500/50" />
                   )}
                 </div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">{t.desc}</p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300">{t.desc}</p>
               </button>
             );
           })}
@@ -137,10 +134,12 @@ export default function AppearanceSection({ form, onChange, onSave, saving }) {
                   type="button"
                   onClick={() => updateAppearance("primaryColor", color.hex)}
                   style={{ backgroundColor: color.hex }}
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center transition-transform hover:scale-105 cursor-pointer shadow-xs ${
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center transition-transform hover:scale-105 cursor-pointer shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-900 ${
                     isSelected ? "ring-2 ring-[var(--brand-accent)] ring-offset-2 ring-offset-white dark:ring-offset-zinc-900 scale-105" : ""
                   }`}
                   title={color.name}
+                  aria-label={color.name}
+                  aria-pressed={isSelected}
                 >
                   {isSelected && <Check className="w-4 h-4 text-white drop-shadow" />}
                 </button>

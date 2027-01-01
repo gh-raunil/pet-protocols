@@ -3,7 +3,6 @@
 import { useEffect, useState, useRef, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import NextImage from "next/image";
 import toast from "react-hot-toast";
 import Tooltip, { HelpTooltip } from "@/components/ui/Tooltip";
@@ -13,22 +12,19 @@ import {
   Search,
   Edit2,
   Trash2,
-  AlertTriangle,
   RefreshCw,
   X,
-  ToggleLeft,
-  ToggleRight,
   Upload,
   Image as ImageIcon,
   Clock,
   Sparkles,
   FolderTree,
   Check,
-  Globe,
-  Building,
   Pencil,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
   Star,
   GripVertical,
 } from "lucide-react";
@@ -219,7 +215,6 @@ export default function ProductsClient() {
   const [launchingCategory, setLaunchingCategory] = useState(false);
 
   // Edit Category Modal States
-  const [editingCategory, setEditingCategory] = useState(null);
   const [isEditCategoryModalOpen, setIsEditCategoryModalOpen] = useState(false);
   const [editCategoryForm, setEditCategoryForm] = useState({
     _id: "",
@@ -309,12 +304,25 @@ export default function ProductsClient() {
   }, [status, router]);
 
   async function safeParseJson(res) {
+    if (!res) return { success: false, message: "Network error. Please try again." };
     try {
-      if (!res || !res.ok) return { success: false, message: `Server status: ${res?.status || "network"}` };
       const text = await res.text();
-      return JSON.parse(text);
+      const parsed = text ? JSON.parse(text) : null;
+      if (!res.ok) {
+        return {
+          ...(parsed && typeof parsed === "object" ? parsed : {}),
+          success: false,
+          message: parsed?.message || `Server status: ${res.status}`,
+        };
+      }
+      return parsed || { success: false, message: "Empty response from server." };
     } catch {
-      return { success: false, message: "Server is compiling or temporarily busy." };
+      return {
+        success: false,
+        message: !res.ok
+          ? `Server status: ${res.status}`
+          : "Server is compiling or temporarily busy.",
+      };
     }
   }
 
@@ -325,6 +333,8 @@ export default function ProductsClient() {
       const data = await safeParseJson(res);
       if (data.success) {
         setProducts(data.products || []);
+      } else {
+        toast.error(data.message || "Failed to load products.");
       }
     } catch (err) {
       console.error(err);
@@ -348,8 +358,7 @@ export default function ProductsClient() {
 
   useEffect(() => {
     if (session?.user) {
-      loadProducts();
-      loadCategories();
+      Promise.all([loadProducts(), loadCategories()]);
     }
   }, [session]);
 
@@ -420,8 +429,8 @@ export default function ProductsClient() {
         }),
       });
 
-      const data = await res.json();
-      if (data.success) {
+      const data = await safeParseJson(res);
+      if (res.ok && data.success) {
         toast.success(`Category "${catName}" launched successfully! Live on menu & category filters.`);
         setNewCategoryForm({ name: "", icon: "🍽️", description: "", image: "" });
         setIsCategoryModalOpen(false);
@@ -487,7 +496,6 @@ export default function ProductsClient() {
 
   // Open Edit Category Modal
   function handleOpenEditCategory(cat) {
-    setEditingCategory(cat);
     setEditCategoryForm({
       _id: cat._id,
       name: cat.name,
@@ -509,7 +517,8 @@ export default function ProductsClient() {
 
     try {
       setSavingCategory(true);
-      const res = await fetch(`/api/categories/${editCategoryForm._id || editCategoryForm.name}`, {
+      const categoryKey = encodeURIComponent(editCategoryForm._id || editCategoryForm.name.trim());
+      const res = await fetch(`/api/categories/${categoryKey}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -520,13 +529,11 @@ export default function ProductsClient() {
         }),
       });
 
-      const data = await res.json();
-      if (data.success) {
+      const data = await safeParseJson(res);
+      if (res.ok && data.success) {
         toast.success(`Category "${editCategoryForm.name}" updated successfully!`);
         setIsEditCategoryModalOpen(false);
-        setEditingCategory(null);
-        await loadCategories();
-        await loadProducts();
+        await Promise.all([loadCategories(), loadProducts()]);
       } else {
         toast.error(data.message || "Failed to update category.");
       }
@@ -717,43 +724,77 @@ export default function ProductsClient() {
       toast.loading(`Uploading ${validFiles.length} photo${validFiles.length > 1 ? "s" : ""}...`, { id: "upload-gallery" });
 
       const uploadedImages = [];
+      const failedFiles = [];
+      const altLabel = modalForm.name.trim() || "Food Photo";
 
       for (const file of validFiles) {
-        const formData = new FormData();
-        formData.append("image", file);
+        try {
+          const formData = new FormData();
+          formData.append("image", file);
 
-        const res = await fetch("/api/restaurant/upload", {
-          method: "POST",
-          body: formData,
-        });
-        const data = await res.json();
-        if (data.success && data.imageUrl) {
-          uploadedImages.push({
-            url: data.imageUrl,
-            alt: modalForm.name.trim() || "Food Photo",
-            order: currentImages.length + uploadedImages.length,
-            isPrimary: currentImages.length === 0 && uploadedImages.length === 0,
+          const res = await fetch("/api/restaurant/upload", {
+            method: "POST",
+            body: formData,
           });
+          const data = await safeParseJson(res);
+          if (res.ok && data.success && data.imageUrl) {
+            uploadedImages.push({
+              url: data.imageUrl,
+              alt: altLabel,
+            });
+          } else {
+            failedFiles.push(`${file.name} (${data.message || "upload failed"})`);
+          }
+        } catch (fileErr) {
+          console.error(`Upload error for "${file.name}":`, fileErr);
+          failedFiles.push(`${file.name} (network error)`);
         }
       }
 
       if (uploadedImages.length > 0) {
         setModalForm((prev) => {
-          const combined = [...(prev.images || []), ...uploadedImages];
+          const existing = prev.images || [];
+          const remainingSlots = Math.max(0, 5 - existing.length);
+          const accepted = uploadedImages.slice(0, remainingSlots);
+          const hasPrimary = existing.some((m) => Boolean(m?.isPrimary));
+          const combined = [
+            ...existing,
+            ...accepted.map((img, i) => ({
+              ...img,
+              order: existing.length + i,
+              isPrimary: !hasPrimary && existing.length === 0 && i === 0,
+            })),
+          ].map((item, idx) => ({ ...item, order: idx }));
+
           // Ensure first image is primary if none is
-          if (!combined.some((m) => m.isPrimary)) {
-            combined[0].isPrimary = true;
+          if (combined.length > 0 && !combined.some((m) => Boolean(m?.isPrimary))) {
+            combined[0] = { ...combined[0], isPrimary: true };
           }
-          const primary = combined.find((m) => m.isPrimary) || combined[0];
+          const primary = combined.find((m) => Boolean(m?.isPrimary)) || combined[0];
           return {
             ...prev,
             images: combined,
             image: primary ? primary.url : prev.image,
           };
         });
-        toast.success(`Uploaded ${uploadedImages.length} image${uploadedImages.length > 1 ? "s" : ""} successfully!`, { id: "upload-gallery" });
+        if (failedFiles.length > 0) {
+          toast.error(
+            `Uploaded ${uploadedImages.length} image${uploadedImages.length > 1 ? "s" : ""}, but ${failedFiles.length} failed: ${failedFiles.join(", ")}`,
+            { id: "upload-gallery" }
+          );
+        } else {
+          toast.success(
+            `Uploaded ${uploadedImages.length} image${uploadedImages.length > 1 ? "s" : ""} successfully!`,
+            { id: "upload-gallery" }
+          );
+        }
       } else {
-        toast.error("Failed to upload images.", { id: "upload-gallery" });
+        toast.error(
+          failedFiles.length > 0
+            ? `Failed to upload: ${failedFiles.join(", ")}`
+            : "Failed to upload images.",
+          { id: "upload-gallery" }
+        );
       }
     } catch (err) {
       console.error("Gallery upload error:", err);
@@ -998,8 +1039,8 @@ export default function ProductsClient() {
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      if (!data.success) {
+      const data = await safeParseJson(res);
+      if (!res.ok || !data.success) {
         toast.error(data.message || "Failed to save product.");
         return;
       }
@@ -1011,8 +1052,7 @@ export default function ProductsClient() {
       );
 
       setIsModalOpen(false);
-      await loadProducts();
-      await loadCategories();
+      await Promise.all([loadProducts(), loadCategories()]);
     } catch (err) {
       console.error(err);
       toast.error("Error saving product.");
@@ -1030,8 +1070,8 @@ export default function ProductsClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isAvailable: newAvailability }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await safeParseJson(res);
+      if (res.ok && data.success) {
         setProducts((prev) =>
           prev.map((p) => (p._id === product._id ? { ...p, isAvailable: newAvailability } : p))
         );
@@ -1056,12 +1096,12 @@ export default function ProductsClient() {
       const res = await fetch(`/api/restaurant/products/${product._id}`, {
         method: "DELETE",
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await safeParseJson(res);
+      if (res.ok && data.success) {
         toast.success(`Deleted "${product.name}" successfully.`);
         setProducts((prev) => prev.filter((p) => p._id !== product._id));
       } else {
-        toast.error(data.message);
+        toast.error(data.message || "Failed to delete product.");
       }
     } catch (err) {
       console.error(err);
@@ -1069,11 +1109,29 @@ export default function ProductsClient() {
     }
   }
 
+  // Dismiss open modals on Escape key
+  useEffect(() => {
+    if (!isModalOpen && !isCategoryModalOpen && !isEditCategoryModalOpen) return;
+    function handleKeyDown(e) {
+      if (e.key !== "Escape") return;
+      if (isModalOpen && !submitting) {
+        setIsModalOpen(false);
+      } else if (isCategoryModalOpen && !launchingCategory) {
+        setIsCategoryModalOpen(false);
+      } else if (isEditCategoryModalOpen && !savingCategory) {
+        setIsEditCategoryModalOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isModalOpen, isCategoryModalOpen, isEditCategoryModalOpen, submitting, launchingCategory, savingCategory]);
+
   // Filter products for dishes tab
   const filteredProducts = products.filter((p) => {
+    const q = search.toLowerCase();
     const matchesSearch =
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.description.toLowerCase().includes(search.toLowerCase());
+      (p.name || "").toLowerCase().includes(q) ||
+      (p.description || "").toLowerCase().includes(q);
     const matchesCategory = categoryFilter === "All" || p.category === categoryFilter;
     return matchesSearch && matchesCategory;
   });
@@ -1109,7 +1167,7 @@ export default function ProductsClient() {
           <div className="flex flex-wrap items-center gap-2.5">
             {/* View Switcher: Dishes vs Categories */}
             <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-white/5 border border-stone-200/80 dark:border-white/10 rounded-2xl shadow-xs">
-              <Tooltip content="Show all dishes in a searchable card grid" position="bottom">
+              <Tooltip content="Show all dishes in a searchable card grid" placement="bottom">
                 <button
                   type="button"
                   onClick={() => setViewTab("dishes")}
@@ -1123,7 +1181,7 @@ export default function ProductsClient() {
                   <span>Dishes ({products.length})</span>
                 </button>
               </Tooltip>
-              <Tooltip content="Organize dishes grouped under menu categories" position="bottom">
+              <Tooltip content="Organize dishes grouped under menu categories" placement="bottom">
                 <button
                   type="button"
                   onClick={() => setViewTab("categories")}
@@ -1139,7 +1197,7 @@ export default function ProductsClient() {
               </Tooltip>
             </div>
 
-            <Tooltip content="Create a new food category to organize dishes on your customer menu" position="bottom">
+            <Tooltip content="Create a new food category to organize dishes on your customer menu" placement="bottom">
               <button
                 type="button"
                 onClick={() => {
@@ -1153,7 +1211,7 @@ export default function ProductsClient() {
               </button>
             </Tooltip>
 
-            <Tooltip content="Add a new dish with photos, pricing, prep time, and dietary tags" position="bottom">
+            <Tooltip content="Add a new dish with photos, pricing, prep time, and dietary tags" placement="bottom">
               <button
                 onClick={openAddModal}
                 className="flex items-center gap-2 min-h-[44px] bg-orange-500 hover:bg-orange-600 transition text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer"
@@ -1234,7 +1292,7 @@ export default function ProductsClient() {
                 )}
               </div>
 
-              <Tooltip content="Create a new food category to organize dishes on your customer menu" position="bottom">
+              <Tooltip content="Create a new food category to organize dishes on your customer menu" placement="bottom">
                 <button
                   type="button"
                   onClick={() => {
@@ -1285,8 +1343,8 @@ export default function ProductsClient() {
                           <span
                             className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border backdrop-blur-md shadow-xs ${
                               isPlatform
-                                ? "bg-indigo-500/20 text-indigo-900 dark:text-indigo-200 border-indigo-500/30"
-                                : "bg-amber-500/20 text-amber-900 dark:text-amber-200 border-amber-500/30"
+                                ? "bg-indigo-600/90 text-white border-indigo-300/50"
+                                : "bg-amber-500/95 text-stone-950 border-amber-200/60"
                             }`}
                           >
                             {isPlatform ? "Universal Platform" : "Kitchen Custom"}
@@ -1313,7 +1371,7 @@ export default function ProductsClient() {
                               {cat.description || "Fresh dishes prepared in this kitchen"}
                             </p>
                           </div>
-                          <Tooltip content="Edit category title, cover image, and description" position="left">
+                          <Tooltip content="Edit category title, cover image, and description" placement="left">
                             <button
                               type="button"
                               onClick={() => handleOpenEditCategory(cat)}
@@ -1330,7 +1388,7 @@ export default function ProductsClient() {
                         <div className="space-y-2 pt-2 border-t border-stone-100 dark:border-white/5">
                           <div className="flex items-center justify-between text-xs font-bold text-stone-700 dark:text-stone-300">
                             <span>Dishes in this Category ({catDishes.length})</span>
-                            <Tooltip content={`Add a new dish pre-assigned to "${cat.name}"`} position="top">
+                            <Tooltip content={`Add a new dish pre-assigned to "${cat.name}"`} placement="top">
                               <button
                                 type="button"
                                 onClick={() => handleAddDishToCategory(cat.name)}
@@ -1373,20 +1431,20 @@ export default function ProductsClient() {
                                   </div>
 
                                   <div className="flex items-center gap-2 shrink-0">
-                                    <Tooltip content={dish.isAvailable ? "Pause ordering (marks out of stock without deleting)" : "Resume ordering (marks in stock)"} position="top">
+                                    <Tooltip content={dish.isAvailable ? "Pause ordering (marks out of stock without deleting)" : "Resume ordering (marks in stock)"} placement="top">
                                       <button
                                         type="button"
                                         onClick={() => handleToggleAvailability(dish)}
                                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition ${
                                           dish.isAvailable
-                                            ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
-                                            : "bg-stone-500/10 text-stone-400 border border-stone-500/20"
+                                            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25"
+                                            : "bg-stone-200/70 text-stone-700 dark:bg-stone-500/20 dark:text-stone-300 border border-stone-300/80 dark:border-stone-500/30"
                                         }`}
                                       >
                                         {dish.isAvailable ? "In Stock" : "Paused"}
                                       </button>
                                     </Tooltip>
-                                    <Tooltip content="Edit dish pricing and details" position="left">
+                                    <Tooltip content="Edit dish pricing and details" placement="left">
                                       <button
                                         type="button"
                                         onClick={() => openEditModal(dish)}
@@ -1491,7 +1549,7 @@ export default function ProductsClient() {
                         className="object-cover group-hover:scale-105 transition duration-300"
                       />
                       <div className="absolute top-3 left-3 flex items-center gap-1.5 z-10">
-                        <Tooltip content={product.type === "veg" ? "Pure Vegetarian (Green Dot FSSAI compliant)" : "Non-Vegetarian (Red Dot FSSAI compliant)"} position="bottom">
+                        <Tooltip content={product.type === "veg" ? "Pure Vegetarian (Green Dot FSSAI compliant)" : "Non-Vegetarian (Red Dot FSSAI compliant)"} placement="bottom">
                           <span
                             className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md border backdrop-blur-md cursor-help ${
                               product.type === "veg"
@@ -1505,7 +1563,7 @@ export default function ProductsClient() {
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-black/60 text-white backdrop-blur-md border border-white/10">
                           {product.category}
                         </span>
-                        <Tooltip content="Estimated kitchen preparation & cooking time" position="bottom">
+                        <Tooltip content="Estimated kitchen preparation & cooking time" placement="bottom">
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-black/70 text-amber-300 backdrop-blur-md border border-white/10 flex items-center gap-1 cursor-help">
                             <Clock size={10} /> {product.preparationTime || 15}m prep
                           </span>
@@ -1513,7 +1571,7 @@ export default function ProductsClient() {
                       </div>
 
                       <div className="absolute top-3 right-3">
-                        <Tooltip content={product.isAvailable ? "Click to mark Out of Stock (86 dish). Preserves recipe, price, and photos." : "Click to mark In Stock and enable customer ordering."} position="left">
+                        <Tooltip content={product.isAvailable ? "Click to mark Out of Stock (86 dish). Preserves recipe, price, and photos." : "Click to mark In Stock and enable customer ordering."} placement="left">
                           <button
                             onClick={() => handleToggleAvailability(product)}
                             className={`text-xs font-bold px-3 py-1 rounded-full shadow-xs transition flex items-center gap-1 active:scale-95 cursor-pointer ${
@@ -1571,15 +1629,15 @@ export default function ProductsClient() {
                       </div>
 
                       <div className="pt-4 mt-4 border-t border-stone-100 dark:border-white/5 flex items-center justify-between text-xs">
-                        <Tooltip content={product.isAvailable ? "This dish is visible on customer menus and can be ordered right now" : "This dish is temporarily hidden from ordering"} position="top">
+                        <Tooltip content={product.isAvailable ? "This dish is visible on customer menus and can be ordered right now" : "This dish is temporarily hidden from ordering"} placement="top">
                           <span
                             className={`inline-flex items-center gap-1 font-bold cursor-help ${
-                              product.isAvailable ? "text-emerald-600" : "text-stone-400"
+                              product.isAvailable ? "text-emerald-700 dark:text-emerald-400" : "text-stone-600 dark:text-stone-400"
                             }`}
                           >
                             <span
                               className={`w-2 h-2 rounded-full ${
-                                product.isAvailable ? "bg-emerald-500 animate-pulse" : "bg-stone-400"
+                                product.isAvailable ? "bg-emerald-500 animate-pulse" : "bg-stone-500 dark:bg-stone-400"
                               }`}
                             />
                             {product.isAvailable ? "Accepting Orders" : "Temporarily Paused"}
@@ -1587,7 +1645,7 @@ export default function ProductsClient() {
                         </Tooltip>
 
                         <div className="flex items-center gap-1">
-                          <Tooltip content="Edit dish pricing, description, photo, prep time, and dietary options" position="top">
+                          <Tooltip content="Edit dish pricing, description, photo, prep time, and dietary options" placement="top">
                             <button
                               onClick={() => openEditModal(product)}
                               className="p-2 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-white/5 dark:hover:bg-white/10 text-stone-700 dark:text-stone-200 transition active:scale-95 cursor-pointer"
@@ -1596,7 +1654,7 @@ export default function ProductsClient() {
                               <Edit2 size={14} />
                             </button>
                           </Tooltip>
-                          <Tooltip content="Permanently delete this dish from your restaurant menu. This cannot be undone." position="top">
+                          <Tooltip content="Permanently delete this dish from your restaurant menu. This cannot be undone." placement="top">
                             <button
                               onClick={() => handleDeleteProduct(product)}
                               className="p-2 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-500/10 dark:hover:bg-red-500/20 text-red-600 transition active:scale-95 cursor-pointer"
@@ -1620,10 +1678,13 @@ export default function ProductsClient() {
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200 overflow-y-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !submitting) setIsModalOpen(false);
+            }}
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200 overflow-hidden"
           >
-            <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 my-8">
-              <div className="px-6 py-5 border-b border-stone-100 dark:border-white/10 flex items-center justify-between">
+            <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-3xl max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 my-auto">
+              <div className="px-6 py-5 border-b border-stone-100 dark:border-white/10 flex items-center justify-between shrink-0">
                 <div>
                   <h2 className="text-lg font-bold text-stone-900 dark:text-white">
                     {isEditing ? "Edit Dish Details" : "Add Dish to Kitchen Menu"}
@@ -1642,7 +1703,8 @@ export default function ProductsClient() {
                 </button>
               </div>
 
-              <form onSubmit={handleSubmitProduct} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+              <form onSubmit={handleSubmitProduct} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+                <div className="p-6 space-y-4 overflow-y-auto flex-1 overscroll-contain">
                 <div>
                   <label className="block text-xs font-bold text-stone-700 dark:text-stone-300 uppercase tracking-wider mb-1.5">
                     Dish Name <span className="text-orange-500">*</span>
@@ -1663,7 +1725,7 @@ export default function ProductsClient() {
                       <label className="block text-xs font-bold text-stone-700 dark:text-stone-300 uppercase tracking-wider">
                         Price (₹) <span className="text-orange-500">*</span>
                       </label>
-                      <HelpTooltip text="Dish menu price charged to customers. Keep this updated for food cost control." />
+                      <HelpTooltip content="Dish menu price charged to customers. Keep this updated for food cost control." />
                     </div>
                     <input
                       type="number"
@@ -1682,7 +1744,7 @@ export default function ProductsClient() {
                       <label className="block text-xs font-bold text-stone-700 dark:text-stone-300 uppercase tracking-wider">
                         Prep Time (mins)
                       </label>
-                      <HelpTooltip text="Average kitchen cooking & packaging time. Helps compute customer delivery ETA." />
+                      <HelpTooltip content="Average kitchen cooking & packaging time. Helps compute customer delivery ETA." />
                     </div>
                     <input
                       type="number"
@@ -1703,7 +1765,7 @@ export default function ProductsClient() {
                       <label className="block text-xs font-bold text-stone-700 dark:text-stone-300 uppercase tracking-wider">
                         Dietary Type
                       </label>
-                      <HelpTooltip text="FSSAI standard: Pure Veg displays green dot emblem; Non-Veg displays red dot emblem." />
+                      <HelpTooltip content="FSSAI standard: Pure Veg displays green dot emblem; Non-Veg displays red dot emblem." />
                     </div>
                     <select
                       value={modalForm.type}
@@ -1720,7 +1782,7 @@ export default function ProductsClient() {
                       <label className="block text-xs font-bold text-stone-700 dark:text-stone-300 uppercase tracking-wider">
                         Category <span className="text-orange-500">*</span>
                       </label>
-                      <HelpTooltip text="Menu section where this dish will be organized on the customer-facing app." />
+                      <HelpTooltip content="Menu section where this dish will be organized on the customer-facing app." />
                     </div>
                     <select
                       value={modalForm.category}
@@ -2077,21 +2139,21 @@ export default function ProductsClient() {
                                   type="button"
                                   onClick={() => handleMoveVariantRow(idx, idx - 1)}
                                   disabled={idx === 0}
-                                  title="Move earlier"
+                                  title="Move up"
                                   aria-label="Move variant up"
                                   className="p-1 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-100 dark:hover:bg-white/10 disabled:opacity-20 transition cursor-pointer"
                                 >
-                                  <ArrowLeft size={13} />
+                                  <ArrowUp size={13} />
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleMoveVariantRow(idx, idx + 1)}
                                   disabled={idx === (modalForm.variants || []).length - 1}
-                                  title="Move later"
+                                  title="Move down"
                                   aria-label="Move variant down"
                                   className="p-1 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-100 dark:hover:bg-white/10 disabled:opacity-20 transition cursor-pointer"
                                 >
-                                  <ArrowRight size={13} />
+                                  <ArrowDown size={13} />
                                 </button>
                                 <button
                                   type="button"
@@ -2292,9 +2354,11 @@ export default function ProductsClient() {
                       </label>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {(modalForm.images || []).map((img, idx) => {
-                          const isPrimary = Boolean(img.isPrimary) || idx === 0;
-                          return (
+                        {(() => {
+                          const hasExplicitPrimary = (modalForm.images || []).some((m) => Boolean(m?.isPrimary));
+                          return (modalForm.images || []).map((img, idx) => {
+                            const isPrimary = hasExplicitPrimary ? Boolean(img.isPrimary) : idx === 0;
+                            return (
                             <div
                               key={`${img.url}-${idx}`}
                               draggable
@@ -2398,7 +2462,8 @@ export default function ProductsClient() {
                               </div>
                             </div>
                           );
-                        })}
+                        });
+                        })()}
                       </div>
                     </div>
                   )}
@@ -2419,7 +2484,9 @@ export default function ProductsClient() {
                   />
                 </div>
 
-                <div className="pt-3 flex items-center justify-end gap-3 flex-wrap">
+                </div>
+
+                <div className="px-6 py-3.5 border-t border-stone-100 dark:border-white/10 shrink-0 flex items-center justify-end gap-3 flex-wrap bg-stone-50/50 dark:bg-white/[0.02]">
                   <button
                     type="button"
                     onClick={() => setIsModalOpen(false)}
@@ -2445,6 +2512,9 @@ export default function ProductsClient() {
           <div
             role="dialog"
             aria-modal="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !launchingCategory) setIsCategoryModalOpen(false);
+            }}
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200 overflow-hidden"
           >
             <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 my-auto">
@@ -2703,6 +2773,9 @@ export default function ProductsClient() {
           <div
             role="dialog"
             aria-modal="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !savingCategory) setIsEditCategoryModalOpen(false);
+            }}
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200 overflow-hidden"
           >
             <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 my-auto">
@@ -2723,9 +2796,10 @@ export default function ProductsClient() {
                 <button
                   type="button"
                   onClick={() => setIsEditCategoryModalOpen(false)}
-                  className="p-1.5 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition cursor-pointer"
+                  aria-label="Close dialog"
+                  className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition cursor-pointer flex items-center justify-center"
                 >
-                  <X size={18} />
+                  <X size={20} />
                 </button>
               </div>
 

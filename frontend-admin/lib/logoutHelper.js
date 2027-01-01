@@ -15,11 +15,12 @@ export async function performLogout(options = { redirect: false, callbackUrl: nu
         const sub = await reg.pushManager.getSubscription().catch(() => null);
         if (sub) {
           const endpoint = sub.endpoint;
-          // Unlink and delete from backend DB
+          // Unlink and delete from backend DB (bounded timeout so slow networks never hang logout)
           await fetch("/api/push/unsubscribe", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ endpoint }),
+            signal: AbortSignal.timeout(3000),
           }).catch((err) => console.warn("[Logout] Push backend unsubscribe failed:", err));
 
           // Unsubscribe in browser
@@ -29,6 +30,18 @@ export async function performLogout(options = { redirect: false, callbackUrl: nu
     }
   } catch (error) {
     console.warn("[Logout] Push cleanup error on logout:", error);
+  }
+
+  // Clear account/terminal-scoped cached counts & banners so shared kitchen tablets don't leak state
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem("pet_protocols_pending_orders_count");
+      localStorage.removeItem("restaurant_kitchen_active");
+      localStorage.removeItem("dismissed_partner_notices");
+      localStorage.removeItem("admin_push_prompt_dismissed");
+    } catch {
+      // Ignore storage failures
+    }
   }
 
   try {

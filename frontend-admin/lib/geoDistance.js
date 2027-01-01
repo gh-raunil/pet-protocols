@@ -112,6 +112,7 @@ export function getOrderDistanceInfo(order, restaurant = null) {
 
   const isPickup =
     String(order.paymentMethod || "").toLowerCase().includes("pickup") ||
+    String(order.paymentMethod || "").toLowerCase().includes("cop") ||
     String(order.notes || "").toLowerCase().includes("[pickup]") ||
     String(order.address?.addressType || "").toLowerCase().includes("pickup");
 
@@ -129,9 +130,6 @@ export function getOrderDistanceInfo(order, restaurant = null) {
   };
 }
 
-/**
- * Constructs a Mappls direction URL with staff current location and customer destination
- * Format: https://www.mappls.com/direction?places={startLat},{startLng},{startLabel};{destLat},{destLng},{destLabel}
 /**
  * Safely base64 encodes an ASCII string across browser and Node.js environments
  */
@@ -151,7 +149,7 @@ function safeBase64(str) {
  * and directly triggers Mappls' route calculation engine.
  * 
  * Mappls Web routing schema:
- * https://www.mappls.com/direction-from-{origin}?-to-{destination}?@zdata={base64Payload}
+ * https://www.mappls.com/direction-from-{origin}-to-{destination}?@zdata={base64Payload}
  * 
  * Where payload is:
  * from+{originLng},{originLat}+to+{destLng},{destLat}+v+++{mode}+India@ind@21.127807@82.801626++0
@@ -208,7 +206,7 @@ export function buildMapplsDirectionUrl({
   const payload = `from+${startCoord}+to+${destCoord}+v+++${validMode}+${country}++0`;
   const zdata = safeBase64(payload);
 
-  return `https://www.mappls.com/direction-from-${cleanStart}?-to-${cleanDest}?@zdata=${zdata}`;
+  return `https://www.mappls.com/direction-from-${cleanStart}-to-${cleanDest}?@zdata=${zdata}`;
 }
 
 /**

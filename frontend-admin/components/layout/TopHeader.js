@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
   Menu,
@@ -13,7 +14,6 @@ import {
   User,
   LogOut,
   AlertTriangle,
-  Check,
   X,
 } from "lucide-react";
 import toast from "react-hot-toast";
@@ -32,8 +32,12 @@ export default function TopHeader({
   unrespondedCount = 0,
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const { data: session } = useSession();
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const isLeadAdmin =
     session?.user?.role === "restaurant_admin" || session?.user?.role === "admin";
@@ -68,7 +72,7 @@ export default function TopHeader({
           acceptingOrders: nextState,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (res.ok && data.success !== false) {
         if (typeof window !== "undefined") {
@@ -132,6 +136,23 @@ export default function TopHeader({
     setProfileDropdownOpen(false);
   }, [pathname]);
 
+  // Escape key close + body scroll lock for Pause Orders modal
+  useEffect(() => {
+    if (!confirmModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setConfirmModalOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [confirmModalOpen]);
+
   function toggleSound() {
     const nextVal = !soundEnabled;
     setSoundEnabled(nextVal);
@@ -148,7 +169,9 @@ export default function TopHeader({
       "/orders": { group: "Operations", label: "Live Orders Queue" },
       "/kitchen": { group: "Operations", label: "Kitchen KDS" },
       "/delivery": { group: "Operations", label: "Delivery & Dispatch", mobileLabel: "Deliveries" },
+      "/delivery/assign": { group: "Operations", label: "Assign Delivery", mobileLabel: "Assign" },
       "/cashier": { group: "Front Desk", label: "Cashier & Billing" },
+      "/feedback": { group: "Front Desk", label: "Feedback & Reviews", mobileLabel: "Feedback" },
       "/support": { group: "Front Desk", label: "Customer Support" },
       "/products": { group: "Catalog", label: "Dishes & Menu" },
       "/products/availability": { group: "Catalog", label: "Quick 86 Availability" },
@@ -178,9 +201,9 @@ export default function TopHeader({
     window.location.href = isStaff ? "/login/staff" : "/login";
   };
 
-  const displayName = session?.user?.name?.split(" ")[0] || "Boy";
+  const displayName = session?.user?.name?.split(" ")[0] || (isStaff ? "Staff" : "Manager");
   const userInitial = (
-    session?.user?.name?.trim()?.charAt(0) || "B"
+    session?.user?.name?.trim()?.charAt(0) || (isStaff ? "S" : "M")
   ).toUpperCase();
 
   const primaryRoleLabel = isStaff
@@ -261,22 +284,26 @@ export default function TopHeader({
                 )}
 
                 {/* Status Label */}
-                <span className="tracking-tight text-[11px] sm:text-xs font-bold hidden xs:inline">
+                <span className="tracking-tight text-[11px] sm:text-xs font-bold hidden sm:inline">
                   {kitchenActive ? "Accepting Orders" : "Orders Paused"}
                 </span>
-                <span className="tracking-tight text-[11px] font-bold xs:hidden">
+                <span className="tracking-tight text-[11px] font-bold sm:hidden">
                   {kitchenActive ? "Accepting" : "Paused"}
                 </span>
 
                 {/* Mini Micro Pill Switch with #f97316 theme */}
                 <div
-                  className={`w-6 sm:w-7 h-3.5 sm:h-4 rounded-full p-0.5 transition-colors duration-200 flex items-center shrink-0 ml-0.5 ${
+                  className={`relative w-6 sm:w-7 h-3.5 sm:h-4 rounded-full p-0.5 transition-colors duration-200 flex items-center shrink-0 ml-0.5 ${
                     kitchenActive
-                      ? "bg-[#f97316] justify-end"
-                      : "bg-stone-300 dark:bg-stone-600 justify-start"
+                      ? "bg-[#f97316]"
+                      : "bg-stone-300 dark:bg-stone-600"
                   }`}
                 >
-                  <div className="w-2.5 sm:w-3 h-2.5 sm:h-3 rounded-full bg-white shadow-xs transition-transform duration-200" />
+                  <div
+                    className={`w-2.5 sm:w-3 h-2.5 sm:h-3 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                      kitchenActive ? "translate-x-2.5 sm:translate-x-3" : "translate-x-0"
+                    }`}
+                  />
                 </div>
               </button>
             </Tooltip>
@@ -317,7 +344,7 @@ export default function TopHeader({
             <button
               onClick={toggleSound}
               type="button"
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-semibold transition cursor-pointer select-none active:scale-95 ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full border text-xs font-semibold transition cursor-pointer select-none active:scale-95 ${
                 soundEnabled
                   ? "bg-white dark:bg-transparent border-stone-200 dark:border-white/15 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-white/5"
                   : "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400"
@@ -327,12 +354,12 @@ export default function TopHeader({
               {soundEnabled ? (
                 <>
                   <Volume2 size={15} className="text-orange-500 shrink-0" />
-                  <span>Chimes On</span>
+                  <span className="hidden sm:inline">Chimes On</span>
                 </>
               ) : (
                 <>
-                  <VolumeX size={15} className="shrink-0 text-stone-400" />
-                  <span>Muted</span>
+                  <VolumeX size={15} className="shrink-0 text-rose-600 dark:text-rose-400" />
+                  <span className="hidden sm:inline">Muted</span>
                 </>
               )}
             </button>
@@ -358,19 +385,19 @@ export default function TopHeader({
                   <span>{userInitial}</span>
                 )}
               </div>
-              <span className="text-xs font-bold text-stone-800 dark:text-stone-200 truncate max-w-[100px]">
+              <span className="hidden sm:inline text-xs font-bold text-stone-800 dark:text-stone-200 truncate max-w-[100px]">
                 {displayName}
               </span>
             </button>
 
             {/* Profile Dropdown Menu */}
             {profileDropdownOpen && (
-              <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl bg-white dark:bg-[#111622] shadow-xl border border-stone-200/80 dark:border-white/10 p-2 z-50 animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl bg-white dark:bg-[#111622] shadow-xl border border-stone-200/80 dark:border-white/10 p-2 z-50">
                 <div className="px-3 py-2 border-b border-stone-100 dark:border-white/10 mb-1">
                   <div className="text-xs font-bold text-stone-900 dark:text-white truncate">
-                    {session?.user?.name || "Boy (Staff)"}
+                    {session?.user?.name || (isStaff ? "Team Member" : "Store Manager")}
                   </div>
-                  <div className="text-[10px] text-stone-400 truncate mt-0.5">
+                  <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
                     {session?.user?.email || `${primaryRoleLabel} • Active`}
                   </div>
                 </div>
@@ -414,14 +441,20 @@ export default function TopHeader({
         </div>
       </div>
 
-      {/* Confirmation Modal when Pausing Orders from Top Nav */}
-      {confirmModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+      {/* Confirmation Modal when Pausing Orders from Top Nav (Portaled to body) */}
+      {mounted && confirmModalOpen && createPortal(
+        <div
+          onClick={() => {
+            if (!isUpdatingKitchen) setConfirmModalOpen(false);
+          }}
+          className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="pause-orders-nav-title"
-            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4 font-jakarta"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="w-10 h-10 rounded-xl bg-orange-500/10 border border-orange-500/20 text-[#f97316] flex items-center justify-center shrink-0">
@@ -430,7 +463,7 @@ export default function TopHeader({
               <button
                 type="button"
                 onClick={() => setConfirmModalOpen(false)}
-                className="p-1 rounded-lg text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 transition cursor-pointer"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center p-1.5 rounded-lg text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
                 aria-label="Close dialog"
               >
                 <X size={18} />
@@ -441,12 +474,12 @@ export default function TopHeader({
               <h3 id="pause-orders-nav-title" className="text-base font-bold text-stone-900 dark:text-white">
                 Pause Incoming Customer Orders?
               </h3>
-              <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
+              <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
                 This will temporarily stop new customer orders on your storefront. Active in-progress orders in your kitchen queue will remain untouched.
               </p>
             </div>
 
-            <div className="p-3 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-[11px] text-stone-600 dark:text-stone-400 flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-[11px] text-stone-700 dark:text-stone-300 flex items-center gap-2">
               <span className="w-1.5 h-1.5 rounded-full bg-[#f97316] shrink-0" />
               <span>You can reopen and resume accepting orders at any time with one click.</span>
             </div>
@@ -456,7 +489,7 @@ export default function TopHeader({
                 type="button"
                 disabled={isUpdatingKitchen}
                 onClick={() => setConfirmModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer disabled:opacity-50"
               >
                 Keep Accepting Orders
               </button>
@@ -467,13 +500,14 @@ export default function TopHeader({
                   setConfirmModalOpen(false);
                   await applyKitchenToggle(false);
                 }}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-[#f97316] hover:bg-orange-600 text-white shadow-xs transition active:scale-95 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold bg-[#f97316] hover:bg-orange-600 text-white shadow-xs transition active:scale-95 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
               >
                 {isUpdatingKitchen ? "Pausing..." : "Pause Orders"}
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </header>
   );

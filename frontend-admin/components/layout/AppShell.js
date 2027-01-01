@@ -1,12 +1,15 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
-import Sidebar from "./Sidebar";
-import TopHeader from "./TopHeader";
-import GlobalKitchenOrderListener from "./GlobalKitchenOrderListener";
-import MobileBottomNav from "./MobileBottomNav";
+
+// Lazy-load authenticated dashboard chrome so /login never downloads/parses it
+const Sidebar = dynamic(() => import("./Sidebar"));
+const TopHeader = dynamic(() => import("./TopHeader"));
+const GlobalKitchenOrderListener = dynamic(() => import("./GlobalKitchenOrderListener"));
+const MobileBottomNav = dynamic(() => import("./MobileBottomNav"));
 
 export default function AppShell({ children }) {
   const pathname = usePathname();
@@ -174,8 +177,8 @@ export default function AppShell({ children }) {
     setMobileOpen(false);
   }, [pathname]);
 
-  // Auth pages (login, staff login) render with clean distraction-free layout
-  if (isAuthPage) {
+  // Auth pages and unauthorized visitors render a clean distraction-free layout without kitchen chrome
+  if (isAuthPage || (status !== "loading" && !isRestaurantAdmin)) {
     return (
       <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-main)] font-jakarta flex flex-col justify-center items-center">
         {children}
@@ -216,7 +219,7 @@ export default function AppShell({ children }) {
           unrespondedCount={unrespondedOrdersCount}
         />
 
-        <main className="flex-1 min-w-0 pb-16 md:pb-0">{children}</main>
+        <main className="flex-1 min-w-0 pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-0">{children}</main>
       </div>
 
       {/* Mobile Bottom Shortcut Dock */}

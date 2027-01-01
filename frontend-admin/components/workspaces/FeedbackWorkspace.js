@@ -1,26 +1,20 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   Star,
   Search,
   MessageSquare,
   AlertTriangle,
-  CheckCircle2,
   Clock,
   RefreshCw,
   ShieldCheck,
   Building,
   User,
-  ShoppingBag,
-  Filter,
   Send,
   X,
   ChevronLeft,
   ChevronRight,
-  Sparkles,
-  HelpCircle,
-  ThumbsUp,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -75,12 +69,18 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
   const [submittingResponse, setSubmittingResponse] = useState(false);
 
   // Complaint Workflow
-  const [complaintStatus, setComplaintStatus] = useState("open");
   const [resolutionNotes, setResolutionNotes] = useState("");
   const [updatingComplaint, setUpdatingComplaint] = useState(false);
 
+  const abortControllerRef = useRef(null);
+  const hasMountedRef = useRef(false);
+
   // Debounce search input
   useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
     const timer = setTimeout(() => {
       setDebouncedSearch(searchQuery.trim());
       setCurrentPage(1);
@@ -89,6 +89,10 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
   }, [searchQuery]);
 
   const loadFeedback = useCallback(async (isSilent = false) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       if (!isSilent) setLoading(true);
       else setRefreshing(true);
@@ -112,39 +116,57 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
         params.set("hasResponse", responseFilter === "responded" ? "true" : "false");
       }
 
-      const res = await fetch(`/api/restaurant/feedback?${params.toString()}`);
-      const data = await res.json();
+      const res = await fetch(`/api/restaurant/feedback?${params.toString()}`, {
+        signal: controller.signal,
+      });
 
-      if (data.success) {
-        setFeedbackList(data.feedback || []);
-        if (data.stats) setStats(data.stats);
-        if (data.pagination) setPagination(data.pagination);
-
-        // Keep selected feedback in sync if open
-        if (selectedFeedback) {
-          const updated = (data.feedback || []).find((f) => f._id === selectedFeedback._id);
-          if (updated) setSelectedFeedback(updated);
-        }
-      } else {
-        setError(data.message || "Failed to load feedback.");
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
       }
+
+      if (controller.signal.aborted) return;
+
+      if (!res.ok || !data?.success) {
+        setError(data?.message || "Failed to load feedback.");
+        return;
+      }
+
+      const items = data.feedback || [];
+      setFeedbackList(items);
+      if (data.stats) setStats(data.stats);
+      if (data.pagination) setPagination(data.pagination);
+
+      // Keep selected feedback in sync if open without capturing stale state
+      setSelectedFeedback((prev) => {
+        if (!prev) return prev;
+        return items.find((f) => f._id === prev._id) || prev;
+      });
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error("Error fetching feedback:", err);
       setError("Network error while loading feedback.");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [currentPage, debouncedSearch, ratingFilter, complaintFilter, responseFilter, selectedFeedback]);
+  }, [currentPage, debouncedSearch, ratingFilter, complaintFilter, responseFilter]);
 
   useEffect(() => {
     loadFeedback();
-  }, [currentPage, debouncedSearch, ratingFilter, complaintFilter, responseFilter]);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [loadFeedback]);
 
   const handleOpenDetail = (item) => {
     setSelectedFeedback(item);
     setResponseMessage(item.response?.message || "");
-    setComplaintStatus(item.complaint?.status || "open");
     setResolutionNotes(item.complaint?.resolutionNotes || "");
   };
 
@@ -158,28 +180,41 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
     e.preventDefault();
     if (!selectedFeedback?._id || !responseMessage.trim()) return;
 
+    const targetId = selectedFeedback._id;
+    const wasUnreplied = !selectedFeedback.response?.message;
+
     setSubmittingResponse(true);
     try {
-      const res = await fetch(`/api/restaurant/feedback/${selectedFeedback._id}/response`, {
+      const res = await fetch(`/api/restaurant/feedback/${targetId}/response`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: responseMessage.trim() }),
       });
-      const data = await res.json();
 
-      if (!res.ok || !data.success) {
-        toast.error(data.message || "Failed to submit response.");
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || "Failed to submit response.");
         return;
       }
 
       toast.success("Official response posted successfully!");
-      // Update local item
       const updatedResponse = data.response;
       setFeedbackList((prev) =>
-        prev.map((f) => (f._id === selectedFeedback._id ? { ...f, response: updatedResponse } : f))
+        prev.map((f) => (f._id === targetId ? { ...f, response: updatedResponse } : f))
       );
-      setSelectedFeedback((prev) => (prev ? { ...prev, response: updatedResponse } : prev));
-      loadFeedback(true);
+      setSelectedFeedback((prev) => (prev?._id === targetId ? { ...prev, response: updatedResponse } : prev));
+      if (wasUnreplied && updatedResponse?.message) {
+        setStats((prev) => ({
+          ...prev,
+          awaitingResponse: Math.max(0, (prev.awaitingResponse || 0) - 1),
+        }));
+      }
     } catch {
       toast.error("Network error while submitting response.");
     } finally {
@@ -190,9 +225,12 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
   const handleUpdateComplaint = async (newStatus) => {
     if (!selectedFeedback?._id) return;
 
+    const targetId = selectedFeedback._id;
+    const prevStatus = selectedFeedback.complaint?.status || "open";
+
     setUpdatingComplaint(true);
     try {
-      const res = await fetch(`/api/restaurant/feedback/${selectedFeedback._id}/complaint`, {
+      const res = await fetch(`/api/restaurant/feedback/${targetId}/complaint`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -200,21 +238,36 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
           resolutionNotes: resolutionNotes.trim(),
         }),
       });
-      const data = await res.json();
 
-      if (!res.ok || !data.success) {
-        toast.error(data.message || "Failed to update complaint status.");
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || "Failed to update complaint status.");
         return;
       }
 
       toast.success(`Complaint marked as ${newStatus.replace("_", " ")}.`);
       const updatedComplaint = data.complaint;
       setFeedbackList((prev) =>
-        prev.map((f) => (f._id === selectedFeedback._id ? { ...f, complaint: updatedComplaint } : f))
+        prev.map((f) => (f._id === targetId ? { ...f, complaint: updatedComplaint } : f))
       );
-      setSelectedFeedback((prev) => (prev ? { ...prev, complaint: updatedComplaint } : prev));
-      setComplaintStatus(newStatus);
-      loadFeedback(true);
+      setSelectedFeedback((prev) => (prev?._id === targetId ? { ...prev, complaint: updatedComplaint } : prev));
+      const wasUnresolved = prevStatus !== "resolved";
+      const isNowUnresolved = newStatus !== "resolved";
+      if (wasUnresolved !== isNowUnresolved) {
+        setStats((prev) => ({
+          ...prev,
+          unresolvedComplaints: Math.max(
+            0,
+            (prev.unresolvedComplaints || 0) + (isNowUnresolved ? 1 : -1)
+          ),
+        }));
+      }
     } catch {
       toast.error("Network error while updating complaint.");
     } finally {
@@ -265,7 +318,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
             <span className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider">
               Average Rating
             </span>
-            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-500">
+            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-700 dark:text-amber-300">
               <Star size={18} className="fill-amber-400 text-amber-400" />
             </div>
           </div>
@@ -301,10 +354,10 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                   <span className="w-4 font-mono font-bold text-[var(--text-muted)]">{s}★</span>
                   <div className="flex-1 h-2 rounded-full bg-[var(--bg-sub)] overflow-hidden">
                     <div
-                      className={`h-full rounded-full transition-all duration-300 ${
+                      className={`h-full w-full origin-left rounded-full transition-transform duration-300 ${
                         s >= 4 ? "bg-emerald-500" : s === 3 ? "bg-amber-500" : "bg-rose-500"
                       }`}
-                      style={{ width: `${pct}%` }}
+                      style={{ transform: `scaleX(${pct / 100})` }}
                     />
                   </div>
                   <span className="w-6 text-right font-mono text-[var(--text-muted)]">{count}</span>
@@ -321,7 +374,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
               Active Complaints
             </span>
             <div className={`p-2 rounded-xl ${
-              stats.unresolvedComplaints > 0 ? "bg-rose-500/10 text-rose-500" : "bg-emerald-500/10 text-emerald-500"
+              stats.unresolvedComplaints > 0 ? "bg-rose-500/10 text-rose-700 dark:text-rose-300" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
             }`}>
               <AlertTriangle size={18} />
             </div>
@@ -345,7 +398,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
             <span className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider">
               Awaiting Reply
             </span>
-            <div className="p-2 rounded-xl bg-blue-500/10 text-blue-500">
+            <div className="p-2 rounded-xl bg-blue-500/10 text-blue-700 dark:text-blue-300">
               <MessageSquare size={18} />
             </div>
           </div>
@@ -369,6 +422,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
           <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             type="text"
+            aria-label="Search feedback"
             placeholder="Search by Order ID (#ORD_...), review text, or complaint..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -379,6 +433,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
         <div className="flex flex-wrap items-center gap-2">
           {/* Rating Filter */}
           <select
+            aria-label="Filter by star rating"
             value={ratingFilter}
             onChange={(e) => {
               setRatingFilter(e.target.value);
@@ -396,6 +451,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
 
           {/* Complaint Filter */}
           <select
+            aria-label="Filter by complaint status"
             value={complaintFilter}
             onChange={(e) => {
               setComplaintFilter(e.target.value);
@@ -412,6 +468,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
 
           {/* Response Filter */}
           <select
+            aria-label="Filter by response status"
             value={responseFilter}
             onChange={(e) => {
               setResponseFilter(e.target.value);
@@ -431,7 +488,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
         {/* Left 2 Cols: Feedback Cards */}
         <div className="lg:col-span-2 space-y-4">
           {error && (
-            <div className="p-4 rounded-3xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-500 flex items-center justify-between">
+            <div className="p-4 rounded-3xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between">
               <span>{error}</span>
               <button
                 type="button"
@@ -471,8 +528,17 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                 return (
                   <div
                     key={item._id}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
                     onClick={() => handleOpenDetail(item)}
-                    className={`bg-[var(--bg-card)] border rounded-3xl p-5 transition-all duration-200 cursor-pointer shadow-sm space-y-3 hover:border-[var(--brand-accent)]/60 ${
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleOpenDetail(item);
+                      }
+                    }}
+                    className={`bg-[var(--bg-card)] border rounded-3xl p-5 transition-all duration-200 cursor-pointer shadow-sm space-y-3 hover:border-[var(--brand-accent)]/60 focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)] ${
                       isSelected
                         ? "border-[var(--brand-accent)] ring-2 ring-[var(--brand-accent)]/20 shadow-md"
                         : "border-[var(--border-color)]"
@@ -482,7 +548,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                     <div className="flex items-start justify-between flex-wrap gap-2 pb-2 border-b border-[var(--border-color)]">
                       <div className="flex items-center gap-2 flex-wrap">
                         {/* Star Rating Badge */}
-                        <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-500 font-mono font-bold text-xs">
+                        <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-mono font-bold text-xs">
                           <Star size={13} className="fill-amber-400 text-amber-400" />
                           <span>{item.rating}/5</span>
                         </div>
@@ -495,7 +561,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                         {/* Customer Identification (Respects Anonymity) */}
                         <span className="text-xs text-[var(--text-muted)] flex items-center gap-1 font-medium">
                           {isAnon ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-500 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 text-[11px]">
+                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 text-[11px]">
                               <ShieldCheck size={12} /> Anonymous Diner
                             </span>
                           ) : (
@@ -513,8 +579,8 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                           <span
                             className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
                               complaintState === "resolved"
-                                ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
-                                : "bg-rose-500/15 text-rose-500 border-rose-500/30"
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                : "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30"
                             }`}
                           >
                             Complaint: {complaintState.replace("_", " ")}
@@ -522,7 +588,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                         )}
 
                         {item.response?.message ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500 border border-blue-500/30 flex items-center gap-1">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 flex items-center gap-1">
                             <MessageSquare size={10} /> Replied
                           </span>
                         ) : (
@@ -547,7 +613,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                     {/* Complaint Preview if active */}
                     {hasComplaint && (
                       <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-[var(--text-main)] space-y-1">
-                        <span className="font-bold text-amber-500 flex items-center gap-1">
+                        <span className="font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1">
                           <AlertTriangle size={13} />
                           Issue: {COMPLAINT_LABELS[item.complaint.category] || item.complaint.category}
                         </span>
@@ -626,8 +692,8 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                     <span className="text-xs font-mono font-bold text-[var(--brand-accent)] bg-[var(--brand-accent)]/10 px-2 py-0.5 rounded border border-[var(--brand-accent)]/20">
                       #{selectedFeedback.order?.orderId || selectedFeedback.orderIdString || "ORD"}
                     </span>
-                    <div className="inline-flex items-center gap-1 text-amber-500 font-bold font-mono text-xs">
-                      <Star size={13} className="fill-amber-400" />
+                    <div className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-bold font-mono text-xs">
+                      <Star size={13} className="fill-amber-400 text-amber-400" />
                       <span>{selectedFeedback.rating}/5</span>
                     </div>
                   </div>
@@ -640,6 +706,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                   onClick={handleCloseDetail}
                   className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-sub)] transition cursor-pointer"
                   title="Close details"
+                  aria-label="Close details"
                 >
                   <X size={16} />
                 </button>
@@ -687,10 +754,10 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
               {selectedFeedback.complaint?.hasComplaint && (
                 <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-amber-500 flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                       <AlertTriangle size={14} /> Operational Complaint
                     </span>
-                    <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-500">
+                    <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">
                       {selectedFeedback.complaint.status?.replace("_", " ")}
                     </span>
                   </div>
@@ -725,7 +792,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                         type="button"
                         disabled={updatingComplaint}
                         onClick={() => handleUpdateComplaint("under_review")}
-                        className="flex-1 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-500 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+                        className="flex-1 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 font-bold text-xs transition cursor-pointer disabled:opacity-50"
                       >
                         Mark Under Review
                       </button>
@@ -744,7 +811,7 @@ export default function FeedbackWorkspace({ restaurantName = "" }) {
                         type="button"
                         disabled={updatingComplaint}
                         onClick={() => handleUpdateComplaint("open")}
-                        className="flex-1 py-1.5 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-sub)] text-rose-500 border border-rose-500/30 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+                        className="flex-1 py-1.5 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-sub)] text-rose-700 dark:text-rose-300 border border-rose-500/30 font-bold text-xs transition cursor-pointer disabled:opacity-50"
                       >
                         Reopen Issue
                       </button>

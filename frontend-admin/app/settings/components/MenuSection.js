@@ -37,11 +37,11 @@ export default function MenuSection({ form, onChange, onSave, saving }) {
         </div>
 
         <div className="space-y-3 divide-y divide-zinc-100 dark:divide-zinc-800/80">
-          {/* Show Out-of-Stock Items */}
+          {/* Show Menu Products on Storefront */}
           <div className="pt-2 flex items-center justify-between gap-4">
             <div>
-              <div className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white">Show Out-of-Stock Items</div>
-              <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">Display sold-out dishes with a "Sold Out" tag instead of hiding them</div>
+              <div className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white">Show Menu Products on Storefront</div>
+              <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">Display your menu dishes to customers on the storefront</div>
             </div>
             <label className="relative inline-flex items-center cursor-pointer shrink-0">
               <input
@@ -50,7 +50,7 @@ export default function MenuSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateMenu("productsVisible", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-zinc-900 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -67,7 +67,7 @@ export default function MenuSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateMenu("showUnavailableProducts", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-zinc-900 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -84,7 +84,7 @@ export default function MenuSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateMenu("showFeaturedProducts", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-zinc-900 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -101,7 +101,7 @@ export default function MenuSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateMenu("showFeaturedCategories", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-zinc-900 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -125,7 +125,7 @@ export default function MenuSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateMenu("showNewArrivals", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-zinc-900 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -145,9 +145,13 @@ export default function MenuSection({ form, onChange, onSave, saving }) {
                   type="number"
                   min="1"
                   max="90"
-                  value={menuSettings.newArrivalsDays || 14}
-                  onChange={(e) => updateMenu("newArrivalsDays", Math.max(1, parseInt(e.target.value) || 14))}
-                  className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs font-bold text-zinc-900 dark:text-white text-center"
+                  value={menuSettings.newArrivalsDays ?? 14}
+                  onChange={(e) => {
+                    const parsed = parseInt(e.target.value, 10);
+                    const safeDays = Number.isNaN(parsed) ? 14 : Math.min(90, Math.max(1, parsed));
+                    updateMenu("newArrivalsDays", safeDays);
+                  }}
+                  className="w-20 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs font-bold text-zinc-900 dark:text-white text-center focus:border-orange-500 outline-none"
                 />
                 <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">days</span>
               </div>

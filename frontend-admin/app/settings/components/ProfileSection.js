@@ -7,16 +7,10 @@ import { toast } from "react-hot-toast";
 import {
   User,
   Camera,
-  Mail,
-  Phone,
   Store,
-  UtensilsCrossed,
   Volume2,
-  CheckCircle2,
-  AlertCircle,
   Save,
   RefreshCw,
-  Sparkles,
   ExternalLink,
   ShieldCheck,
   Trash2,
@@ -24,13 +18,11 @@ import {
 import { CHIME_OPTIONS, getSavedChime, setSavedChime, playChime } from "@/lib/soundChimes";
 
 export default function ProfileSection() {
-  const { data: session, update } = useSession();
+  const { data: session, status, update } = useSession();
   const fileInputRef = useRef(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
 
   const [profileData, setProfileData] = useState({
     name: "",
@@ -41,31 +33,46 @@ export default function ProfileSection() {
   });
 
   const [selectedChime, setSelectedChime] = useState("bell");
-  const [onDuty, setOnDuty] = useState(true);
 
   const isStaff = session?.user?.role === "staff";
   const restaurantName = session?.user?.restaurantName || "Partner Kitchen";
 
-  // Load sound and duty preferences
+  // Load sound preferences
   useEffect(() => {
     setSelectedChime(getSavedChime());
     if (typeof window !== "undefined") {
-      const savedAlerts = localStorage.getItem("pet_kitchen_sound_alerts");
-      if (savedAlerts !== null) {
-        setProfileData((prev) => ({ ...prev, soundAlerts: savedAlerts === "true" }));
+      try {
+        const savedAlerts = localStorage.getItem("pet_kitchen_sound_alerts");
+        if (savedAlerts !== null) {
+          setProfileData((prev) => ({ ...prev, soundAlerts: savedAlerts === "true" }));
+        }
+      } catch {
+        // Ignore storage read errors
       }
     }
   }, []);
 
   // Fetch backend profile data
   useEffect(() => {
+    if (status === "loading") return;
+    if (status === "unauthenticated" || !session?.user) {
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let isMounted = true;
+
     async function loadProfile() {
       try {
         setLoading(true);
-        const res = await fetch("/api/restaurant/profile");
+        const res = await fetch("/api/restaurant/profile", { signal: controller.signal });
+        if (!isMounted || controller.signal.aborted) return;
         if (res.ok) {
-          const data = await res.json();
-          if (data.success && data.user) {
+          const ct = res.headers.get("content-type") || "";
+          const data = ct.includes("application/json") ? await res.json() : null;
+          if (!isMounted || controller.signal.aborted) return;
+          if (data?.success && data.user) {
             setProfileData((prev) => ({
               ...prev,
               name: data.user.name || session?.user?.name || "",
@@ -77,11 +84,15 @@ export default function ProfileSection() {
           }
         }
       } catch (err) {
+        if (err?.name === "AbortError" || !isMounted) return;
         console.error("Failed to load profile from backend:", err);
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
 
+      if (!isMounted || controller.signal.aborted) return;
       // Fallback to session
       if (session?.user) {
         setProfileData((prev) => ({
@@ -93,10 +104,12 @@ export default function ProfileSection() {
       }
     }
 
-    if (session) {
-      loadProfile();
-    }
-  }, [session, isStaff]);
+    loadProfile();
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
+  }, [session, status, isStaff]);
 
   function handleChimeChange(chimeId) {
     setSelectedChime(chimeId);
@@ -106,6 +119,7 @@ export default function ProfileSection() {
 
   function handleImageUpload(e) {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
     if (file.size > 2 * 1024 * 1024) {
@@ -124,8 +138,6 @@ export default function ProfileSection() {
   async function handleSaveProfile(e) {
     e.preventDefault();
     setSaving(true);
-    setError("");
-    setSuccess("");
 
     try {
       const res = await fetch("/api/restaurant/profile", {
@@ -139,9 +151,10 @@ export default function ProfileSection() {
         }),
       });
 
-      const data = await res.json();
-      if (!data.success) {
-        toast.error(data.message || "Failed to update profile.");
+      const ct = res.headers.get("content-type") || "";
+      const data = ct.includes("application/json") ? await res.json() : null;
+      if (!res.ok || data?.success === false) {
+        toast.error(data?.message || "Failed to update profile.");
         return;
       }
 
@@ -151,8 +164,12 @@ export default function ProfileSection() {
           ? `pet_protocols_staff_profile_${session?.user?.id || session?.user?.email || "staff"}`
           : "pet_protocols_manager_profile";
 
-        localStorage.setItem(storageKey, JSON.stringify({ ...profileData, email: session?.user?.email }));
-        localStorage.setItem("pet_kitchen_sound_alerts", profileData.soundAlerts ? "true" : "false");
+        try {
+          localStorage.setItem(storageKey, JSON.stringify({ ...profileData, email: session?.user?.email }));
+          localStorage.setItem("pet_kitchen_sound_alerts", profileData.soundAlerts ? "true" : "false");
+        } catch {
+          // Ignore storage quota errors
+        }
 
         window.dispatchEvent(
           new CustomEvent("pet_protocols_profile_updated", {
@@ -167,7 +184,11 @@ export default function ProfileSection() {
       }
 
       if (typeof update === "function") {
-        update();
+        try {
+          await update();
+        } catch (err) {
+          console.error("Session refresh error:", err);
+        }
       }
 
       toast.success("Profile settings saved successfully!");
@@ -209,7 +230,7 @@ export default function ProfileSection() {
 
         <Link
           href="/profile"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:text-orange-500 hover:border-orange-500/40 text-xs font-semibold transition bg-zinc-50 dark:bg-zinc-900/50"
+          className="inline-flex w-fit items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:text-orange-500 hover:border-orange-500/40 text-xs font-semibold transition bg-zinc-50 dark:bg-zinc-900/50"
         >
           <span>Full Station Roster & Diagnostics</span>
           <ExternalLink className="w-3.5 h-3.5" />
@@ -400,24 +421,25 @@ export default function ProfileSection() {
                   return (
                     <div
                       key={chime.id}
-                      onClick={() => handleChimeChange(chime.id)}
-                      className={`p-3 rounded-xl border text-left transition flex items-center justify-between cursor-pointer ${
+                      className={`p-3 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
                         isSelected
                           ? "bg-orange-500/10 dark:bg-orange-500/20 border-orange-500/50 text-orange-600 dark:text-orange-400 ring-1 ring-orange-500/30 font-semibold"
                           : "bg-zinc-50/80 dark:bg-zinc-800/40 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300"
                       }`}
                     >
-                      <div className="min-w-0 pr-2">
-                        <div className="text-xs font-bold truncate">{chime.label}</div>
-                        <div className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">{chime.desc}</div>
-                      </div>
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          playChime(chime.id, 1.0);
-                        }}
-                        className="px-2 py-1 rounded-md text-[10px] font-bold bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 hover:border-orange-500 hover:text-orange-500 transition shrink-0"
+                        onClick={() => handleChimeChange(chime.id)}
+                        aria-pressed={isSelected}
+                        className="min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 rounded-md"
+                      >
+                        <div className="text-xs font-bold truncate">{chime.label}</div>
+                        <div className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">{chime.desc}</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playChime(chime.id, 1.0)}
+                        className="px-2 py-1 rounded-md text-[10px] font-bold bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 hover:border-orange-500 hover:text-orange-500 transition shrink-0 cursor-pointer"
                       >
                         Play ▶
                       </button>

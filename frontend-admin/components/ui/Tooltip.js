@@ -6,8 +6,6 @@ import React, {
   useEffect,
   useId,
   useCallback,
-  cloneElement,
-  isValidElement,
 } from "react";
 import { createPortal } from "react-dom";
 import { HelpCircle, Info } from "lucide-react";
@@ -25,14 +23,16 @@ export default function Tooltip({
   children,
   content,
   title,
-  placement = "top", // "top" | "bottom" | "left" | "right"
+  placement,
+  position, // backward-compatible alias for callers passing `position=`
   delay = 150,
   className = "",
   disabled = false,
   fullWidth = false,
 }) {
+  const resolvedPlacement = placement || position || "top";
   const [isOpen, setIsOpen] = useState(false);
-  const [coords, setCoords] = useState({ top: 0, left: 0, actualPlacement: placement });
+  const [coords, setCoords] = useState({ top: 0, left: 0, actualPlacement: resolvedPlacement });
   const [mounted, setMounted] = useState(false);
   const triggerRef = useRef(null);
   const tooltipRef = useRef(null);
@@ -55,23 +55,23 @@ export default function Tooltip({
 
     const gap = 8;
     const padding = 8;
-    let actualPlacement = placement;
+    let actualPlacement = resolvedPlacement;
 
     // Check vertical flips
-    if (placement === "top" && triggerRect.top - tooltipRect.height - gap < padding) {
+    if (resolvedPlacement === "top" && triggerRect.top - tooltipRect.height - gap < padding) {
       actualPlacement = "bottom";
     } else if (
-      placement === "bottom" &&
+      resolvedPlacement === "bottom" &&
       triggerRect.bottom + tooltipRect.height + gap > window.innerHeight - padding
     ) {
       actualPlacement = "top";
     }
 
     // Check horizontal flips
-    if (placement === "left" && triggerRect.left - tooltipRect.width - gap < padding) {
+    if (resolvedPlacement === "left" && triggerRect.left - tooltipRect.width - gap < padding) {
       actualPlacement = "right";
     } else if (
-      placement === "right" &&
+      resolvedPlacement === "right" &&
       triggerRect.right + tooltipRect.width + gap > window.innerWidth - padding
     ) {
       actualPlacement = "left";
@@ -99,8 +99,13 @@ export default function Tooltip({
     const maxLeft = scrollX + window.innerWidth - tooltipRect.width - padding;
     left = Math.max(minLeft, Math.min(left, maxLeft));
 
+    // Clamp vertically within screen
+    const minTop = scrollY + padding;
+    const maxTop = scrollY + window.innerHeight - tooltipRect.height - padding;
+    top = Math.max(minTop, Math.min(top, maxTop));
+
     setCoords({ top, left, actualPlacement });
-  }, [placement]);
+  }, [resolvedPlacement]);
 
   useEffect(() => {
     if (isOpen) {

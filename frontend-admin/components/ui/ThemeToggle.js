@@ -9,7 +9,10 @@ export default function ThemeToggle({ className = "" }) {
 
   if (!mounted) {
     return (
-      <div className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl bg-white/5 border border-white/10 ${className}`} />
+      <div
+        aria-hidden="true"
+        className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl opacity-0 pointer-events-none ${className}`}
+      />
     );
   }
 

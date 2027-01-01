@@ -1,12 +1,11 @@
 {
   "id": "/",
-  "name": "पेट Protocols",
-  "short_name": "पेट Protocols",
-  "description": "Order your favourite food with पेट Protocols.",
+  "name": "पेट Protocols Partner",
+  "short_name": "पेट Partner",
+  "description": "Manage live orders, kitchen operations, and deliveries with पेट Protocols Partner Portal.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#0a0a0a",
   "theme_color": "#0a0a0a",
   "icons": [
@@ -40,21 +39,5 @@
       "type": "image/png"
     }
   ],
-  "screenshots": [
-    {
-      "src": "/screenshots/desktop-home.png",
-      "sizes": "1280x720",
-      "type": "image/png",
-      "form_factor": "wide",
-      "label": "पेट Protocols Home Page on Desktop"
-    },
-    {
-      "src": "/screenshots/mobile-home.png",
-      "sizes": "750x1334",
-      "type": "image/png",
-      "form_factor": "narrow",
-      "label": "पेट Protocols Mobile Experience"
-    }
-  ],
-  "categories": ["food", "shopping", "lifestyle"]
+  "categories": ["business", "food", "productivity"]
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -9,23 +9,23 @@ import Tooltip from "@/components/ui/Tooltip";
 import {
   UtensilsCrossed,
   Search,
-  CheckCircle2,
-  XCircle,
   RefreshCw,
   ArrowLeft,
-  Filter,
+  AlertCircle,
 } from "lucide-react";
 
 export default function AvailabilityClient() {
-  const { data: session, status } = useSession();
+  const { status } = useSession();
   const router = useRouter();
 
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState("all"); // "all", "available", "sold_out"
   const [updatingId, setUpdatingId] = useState(null);
+  const abortControllerRef = useRef(null);
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -33,27 +33,60 @@ export default function AvailabilityClient() {
     }
   }, [status, router]);
 
-  async function loadProducts(isSilent = false) {
+  const loadProducts = useCallback(async (isSilent = false) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
+      setError(null);
       if (!isSilent) setLoading(true);
       else setRefreshing(true);
 
-      const res = await fetch("/api/restaurant/products");
-      const data = await res.json();
-      if (data.success && Array.isArray(data.products)) {
+      const res = await fetch("/api/restaurant/products", {
+        signal: controller.signal,
+      });
+
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok) {
+        throw new Error(data?.message || `Failed to load menu dishes (HTTP ${res.status})`);
+      }
+
+      if (!data?.success || !Array.isArray(data.products)) {
+        throw new Error(data?.message || "Unexpected response while loading menu dishes.");
+      }
+
+      if (!controller.signal.aborted) {
         setProducts(data.products);
       }
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error("Load products error:", err);
+      setError(err?.message || "Could not load menu dishes. Please try again.");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (abortControllerRef.current === controller) {
+        setLoading(false);
+        setRefreshing(false);
+        abortControllerRef.current = null;
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
+    if (status !== "authenticated") return;
     loadProducts();
-  }, []);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [status, loadProducts]);
 
   async function toggleAvailability(product) {
     try {
@@ -64,15 +97,23 @@ export default function AvailabilityClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isAvailable: newAvailability }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setProducts((prev) =>
-          prev.map((p) => (p._id === product._id ? { ...p, isAvailable: newAvailability } : p))
-        );
-        toast.success(`"${product.name}" is now ${newAvailability ? "Available" : "Sold Out"}`);
-      } else {
-        toast.error(data.message || "Failed to update dish availability");
+
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
       }
+
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || `Failed to update dish availability (HTTP ${res.status})`);
+        return;
+      }
+
+      setProducts((prev) =>
+        prev.map((p) => (p._id === product._id ? { ...p, isAvailable: newAvailability } : p))
+      );
+      toast.success(`"${product.name}" is now ${newAvailability ? "Available" : "Sold Out"}`);
     } catch (err) {
       console.error("Update availability error:", err);
       toast.error("Failed to update dish availability");
@@ -120,9 +161,9 @@ export default function AvailabilityClient() {
             </p>
           </div>
 
-          <Tooltip content="Refresh menu dishes from the restaurant database" position="left">
+          <Tooltip content="Refresh menu dishes from the restaurant database" placement="left">
             <button
-              onClick={() => loadProducts(false)}
+              onClick={() => loadProducts(true)}
               disabled={refreshing || loading}
               className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs font-bold text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-white/10 transition shadow-2xs cursor-pointer"
             >
@@ -145,7 +186,7 @@ export default function AvailabilityClient() {
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5">
             {[
               { id: "all", label: `All (${products.length})` },
               { id: "available", label: `Available (${availableCount})` },
@@ -154,7 +195,7 @@ export default function AvailabilityClient() {
               <button
                 key={tab.id}
                 onClick={() => setFilterStatus(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                   filterStatus === tab.id
                     ? "bg-orange-500 text-white shadow-xs"
                     : "bg-stone-100 dark:bg-white/5 text-stone-600 dark:text-stone-400 hover:bg-stone-200 dark:hover:bg-white/10"
@@ -168,12 +209,32 @@ export default function AvailabilityClient() {
 
         {/* Dishes List */}
         {loading ? (
-          <div className="py-20 text-center text-stone-500 text-sm">
+          <div className="py-20 text-center text-stone-500 dark:text-stone-400 text-sm">
             <RefreshCw className="w-7 h-7 text-orange-500 animate-spin mx-auto mb-2" />
             <span>Loading menu dishes...</span>
           </div>
+        ) : error ? (
+          <div
+            role="alert"
+            className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/30 rounded-2xl p-6 text-center space-y-3"
+          >
+            <AlertCircle className="w-7 h-7 text-rose-600 dark:text-rose-400 mx-auto" />
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-rose-700 dark:text-rose-300">
+                Unable to load menu dishes
+              </p>
+              <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>
+            </div>
+            <button
+              onClick={() => loadProducts(false)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer"
+            >
+              <RefreshCw size={13} />
+              <span>Retry</span>
+            </button>
+          </div>
         ) : filteredProducts.length === 0 ? (
-          <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-12 text-center text-stone-500 text-xs">
+          <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-12 text-center text-stone-500 dark:text-stone-400 text-xs">
             No dishes found matching your search.
           </div>
         ) : (
@@ -193,6 +254,7 @@ export default function AvailabilityClient() {
                         <img
                           src={product.image}
                           alt={product.name}
+                          loading="lazy"
                           className="w-full h-full object-cover"
                           onError={(e) => {
                             e.target.onerror = null;
@@ -215,8 +277,8 @@ export default function AvailabilityClient() {
                           <span
                             className={`text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded shrink-0 ${
                               product.type === "veg"
-                                ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
-                                : "bg-red-500/10 text-red-600 border border-red-500/20"
+                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                                : "bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20"
                             }`}
                           >
                             {product.type}
@@ -235,7 +297,7 @@ export default function AvailabilityClient() {
 
                   {/* Status & Action */}
                   <div className="flex items-center gap-3 shrink-0">
-                    <Tooltip content={isAvailable ? "This dish is active and available for customer ordering" : "This dish is temporarily unavailable for ordering"} position="top">
+                    <Tooltip content={isAvailable ? "This dish is active and available for customer ordering" : "This dish is temporarily unavailable for ordering"} placement="top">
                       <span
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold cursor-help ${
                           isAvailable
@@ -254,14 +316,14 @@ export default function AvailabilityClient() {
                           ? "Temporarily 86 / pause this dish so customers cannot order it during this shift"
                           : "Mark this dish as back in stock and allow customer ordering immediately"
                       }
-                      position="left"
+                      placement="left"
                     >
                       <button
                         onClick={() => toggleAvailability(product)}
                         disabled={isUpdating}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer disabled:opacity-50 ${
                           isAvailable
-                            ? "bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/30 dark:hover:bg-rose-950/50 border border-rose-500/20"
+                            ? "bg-rose-50 hover:bg-rose-100 text-rose-600 dark:text-rose-400 dark:bg-rose-950/30 dark:hover:bg-rose-950/50 border border-rose-500/20"
                             : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
                         }`}
                       >

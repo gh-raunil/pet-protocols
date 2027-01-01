@@ -39,22 +39,17 @@ function setCookie(name, value) {
   } catch (e) {}
 }
 
-function getStoredTheme() {
+function getStoredThemeMode() {
   if (typeof window === "undefined") return "dark";
   try {
-    // 1. Check cookies (portal-specific or shared domain)
     const portalCookie = getCookie(STORAGE_KEY);
-    if (portalCookie === "light" || portalCookie === "dark") return portalCookie;
-
     const sharedCookie = getCookie(SHARED_KEY);
-    if (sharedCookie === "light" || sharedCookie === "dark") return sharedCookie;
-
-    // 2. Check localStorage
     const localPortal = localStorage.getItem(STORAGE_KEY);
-    if (localPortal === "light" || localPortal === "dark") return localPortal;
-
     const localShared = localStorage.getItem(SHARED_KEY);
-    if (localShared === "light" || localShared === "dark") return localShared;
+    const candidate = portalCookie || sharedCookie || localPortal || localShared;
+    if (candidate === "light" || candidate === "dark" || candidate === "system") {
+      return candidate;
+    }
   } catch (e) {}
   return "dark";
 }
@@ -98,12 +93,17 @@ export function ThemeProvider({ children }) {
     }
   };
 
-  const setAccentColor = (newAccent) => {
+  const applyAccent = (newAccent) => {
     if (!newAccent) return;
     setAccent(newAccent);
     if (typeof document !== "undefined") {
       document.documentElement.style.setProperty("--brand-accent", newAccent);
     }
+  };
+
+  const setAccentColor = (newAccent) => {
+    if (!newAccent) return;
+    applyAccent(newAccent);
     setCookie(ACCENT_STORAGE_KEY, newAccent);
     try {
       localStorage.setItem(ACCENT_STORAGE_KEY, newAccent);
@@ -111,15 +111,10 @@ export function ThemeProvider({ children }) {
   };
 
   useEffect(() => {
-    let savedMode = "dark";
+    let isMounted = true;
+    const savedMode = getStoredThemeMode();
     let savedAccent = "#f97316";
     try {
-      const portalCookie = getCookie(STORAGE_KEY);
-      const sharedCookie = getCookie(SHARED_KEY);
-      const localPortal = localStorage.getItem(STORAGE_KEY);
-      const localShared = localStorage.getItem(SHARED_KEY);
-      savedMode = portalCookie || sharedCookie || localPortal || localShared || "dark";
-
       const accentCookie = getCookie(ACCENT_STORAGE_KEY);
       const localAccent = localStorage.getItem(ACCENT_STORAGE_KEY);
       savedAccent = accentCookie || localAccent || "#f97316";
@@ -128,33 +123,51 @@ export function ThemeProvider({ children }) {
     setMode(savedMode);
     const resolved = savedMode === "system" ? getSystemTheme() : (savedMode === "light" ? "light" : "dark");
     applyTheme(resolved);
-    setAccentColor(savedAccent);
+    applyAccent(savedAccent);
     setMounted(true);
 
-    // Fetch restaurant's saved appearance from API to sync authentic restaurant accent (skip on login page)
-    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
-      fetch("/api/restaurant/settings")
-        .then((res) => (res.ok ? res.json() : null))
+    // Fetch restaurant's saved appearance from API to sync authentic restaurant accent (skip on / and /login*)
+    let controller = null;
+    const pathname = typeof window !== "undefined" ? window.location.pathname : "";
+    if (pathname && pathname !== "/" && !pathname.startsWith("/login")) {
+      controller = new AbortController();
+      fetch("/api/restaurant/settings", { signal: controller.signal })
+        .then((res) => {
+          if (res.status === 401 || res.status === 403 || !res.ok) return null;
+          return res.json();
+        })
         .then((data) => {
-          if (data?.success && data?.restaurant?.appearance?.primaryColor) {
-            setAccentColor(data.restaurant.appearance.primaryColor);
+          if (!isMounted) return;
+          const serverAccent = data?.success && data?.restaurant?.appearance?.primaryColor;
+          if (serverAccent && serverAccent !== savedAccent) {
+            setAccentColor(serverAccent);
           }
         })
         .catch(() => {});
     }
 
     // Listen to system changes if in system mode
+    let mediaQuery = null;
+    let handleChange = null;
     if (typeof window !== "undefined" && window.matchMedia) {
-      const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-      const handleChange = (e) => {
-        const currentMode = localStorage.getItem(STORAGE_KEY);
+      mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+      handleChange = (e) => {
+        if (!isMounted) return;
+        const currentMode = getStoredThemeMode();
         if (currentMode === "system") {
           applyTheme(e.matches ? "dark" : "light");
         }
       };
       mediaQuery.addEventListener("change", handleChange);
-      return () => mediaQuery.removeEventListener("change", handleChange);
     }
+
+    return () => {
+      isMounted = false;
+      if (controller) controller.abort();
+      if (mediaQuery && handleChange) {
+        mediaQuery.removeEventListener("change", handleChange);
+      }
+    };
   }, []);
 
   const setThemeMode = (newMode) => {

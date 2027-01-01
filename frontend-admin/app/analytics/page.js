@@ -1,7 +1,7 @@
 import AnalyticsClient from "./AnalyticsClient";
 
 export const metadata = {
-  title: "Advanced Analytics & Reports — पेट Protocols Partner Hub",
+  title: "Advanced Analytics & Reports",
   description: "Revenue trends, peak ordering hours, top selling menu items, and business performance metrics.",
 };
 

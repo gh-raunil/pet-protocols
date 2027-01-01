@@ -7,12 +7,28 @@ import toast from "react-hot-toast";
 function urlBase64ToUint8Array(base64String) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const rawData = window.atob(base64);
+  const atobFn =
+    typeof window !== "undefined" && typeof window.atob === "function"
+      ? window.atob.bind(window)
+      : typeof globalThis.atob === "function"
+        ? globalThis.atob.bind(globalThis)
+        : null;
+  if (!atobFn) {
+    throw new Error("Base64 decoding is unavailable in this environment.");
+  }
+  const rawData = atobFn(base64);
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; ++i) {
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
+}
+
+async function getServiceWorkerReady(timeoutMs = 5000) {
+  const timeoutPromise = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error("Service worker readiness timed out.")), timeoutMs)
+  );
+  return Promise.race([navigator.serviceWorker.ready, timeoutPromise]);
 }
 
 export function getDeviceLabel() {
@@ -101,8 +117,13 @@ export function useWebPush() {
       const res = await fetch(`/api/push/devices?id=${encodeURIComponent(subscriptionId)}`, {
         method: "DELETE",
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        toast.error(errData.message || "Failed to revoke device.");
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (data.success) {
         toast.success("Device revoked successfully.");
         setDevices((prev) => prev.filter((d) => d.id !== subscriptionId));
 
@@ -138,10 +159,12 @@ export function useWebPush() {
     setIsSupported(true);
     setPermission(Notification.permission);
 
+    let isMounted = true;
     async function checkSubscription() {
       try {
-        const registration = await navigator.serviceWorker.ready;
+        const registration = await getServiceWorkerReady();
         const existingSub = await registration.pushManager.getSubscription();
+        if (!isMounted) return;
 
         if (existingSub) {
           setSubscription(existingSub);
@@ -152,11 +175,14 @@ export function useWebPush() {
       } catch (err) {
         console.warn("[AdminWebPush] Error inspecting push manager:", err);
       } finally {
-        setIsLoading(false);
+        if (isMounted) setIsLoading(false);
       }
     }
 
     checkSubscription();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // Sync push subscription whenever user logs in or auth state changes
@@ -204,9 +230,11 @@ export function useWebPush() {
       if (!vapidKey) {
         try {
           const res = await fetch("/api/push/vapid-public-key");
-          const data = await res.json();
-          if (data?.publicKey) {
-            vapidKey = data.publicKey;
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data?.publicKey) {
+              vapidKey = data.publicKey;
+            }
           }
         } catch (e) {
           console.warn("[AdminWebPush] Could not fetch public key from api:", e);
@@ -220,7 +248,7 @@ export function useWebPush() {
       }
 
       // 3. Register push subscription with service worker
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await getServiceWorkerReady();
       const convertedVapidKey = urlBase64ToUint8Array(vapidKey);
 
       let sub = await registration.pushManager.getSubscription();
@@ -232,7 +260,11 @@ export function useWebPush() {
       }
 
       // 4. Send subscription to backend to persist linked to user
-      await syncSubscriptionWithBackend(sub, true);
+      const synced = await syncSubscriptionWithBackend(sub, true);
+      if (!synced) {
+        toast.error("Failed to register device alerts with the server. Please try again.");
+        return false;
+      }
 
       setSubscription(sub);
       setIsSubscribed(true);
@@ -251,7 +283,7 @@ export function useWebPush() {
   const unsubscribe = useCallback(async () => {
     setIsLoading(true);
     try {
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await getServiceWorkerReady();
       const sub = await registration.pushManager.getSubscription();
 
       if (sub) {
@@ -296,8 +328,13 @@ export function useWebPush() {
         }),
       });
 
-      const data = await res.json();
-      if (res.ok && data.success) {
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        toast.error(errData.message || "Failed to trigger test notification.");
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (data.success) {
         toast.success("Test notification dispatched! Check your desktop notifications.");
       } else {
         toast.error(data.message || "Failed to trigger test notification.");

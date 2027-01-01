@@ -34,12 +34,16 @@ self.addEventListener('push', (event) => {
     ? new URL(data.badge, self.location.origin).href
     : new URL('/icons/badge-96x96.png', self.location.origin).href;
 
+  const orderId = (data.data && data.data.orderId) || data.orderId || data.orderNumber;
+  const tag = data.tag || (orderId ? `pet-admin-order-${orderId}` : `pet-admin-order-alert-${Date.now()}`);
+  const rawUrl = (data.data && data.data.url) || data.url || '/orders';
+
   const options = {
     body: data.body || 'You have a new restaurant order or status update.',
     icon: iconUrl,
     badge: badgeUrl,
-    data: data.data || { url: data.url || '/orders' },
-    tag: data.tag || 'pet-admin-order-alert',
+    data: { ...(data.data || {}), url: rawUrl },
+    tag,
     renotify: true,
     requireInteraction: true, // Keep notification visible on desktop until actioned
     vibrate: [200, 100, 200, 100, 200],
@@ -55,23 +59,43 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/orders';
+  const rawTargetUrl =
+    event.action === 'open_orders'
+      ? '/orders'
+      : (event.notification.data && event.notification.data.url) || '/orders';
+
+  let targetUrl = new URL('/orders', self.location.origin).href;
+  try {
+    const parsed = new URL(rawTargetUrl, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      targetUrl = parsed.href;
+    }
+  } catch (e) {
+    // Fallback to /orders on invalid URL
+  }
 
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-      // 1. If an existing admin portal tab is already open, focus and navigate it
+    (async () => {
+      const windowClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      // 1. If an existing admin portal tab on the exact same origin is already open, navigate and focus it
       for (const client of windowClients) {
-        if (client.url.includes(self.location.origin) && 'focus' in client) {
+        let sameOrigin = false;
+        try {
+          sameOrigin = new URL(client.url).origin === self.location.origin;
+        } catch (e) {
+          sameOrigin = false;
+        }
+        if (sameOrigin && 'focus' in client) {
           if ('navigate' in client) {
-            client.navigate(targetUrl);
+            await client.navigate(targetUrl).catch(() => {});
           }
           return client.focus();
         }
       }
-      // 2. Otherwise open a new window to the target orders URL
+      // 2. Otherwise open a new window to the validated same-origin URL
       if (clients.openWindow) {
         return clients.openWindow(targetUrl);
       }
-    })
+    })()
   );
 });

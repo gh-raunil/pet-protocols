@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Zap, ChefHat, PackageCheck, Bike, AlertCircle, ArrowUpRight } from "lucide-react";
+import { Zap, ChefHat, PackageCheck, Bike, ArrowUpRight } from "lucide-react";
 
 export default function OrderCommandMetrics({
   metrics = {
@@ -23,7 +23,6 @@ export default function OrderCommandMetrics({
       icon: Zap,
       accent: "from-amber-500/20 to-orange-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
       activeBorder: "border-amber-500 ring-2 ring-amber-500/20",
-      badgeColor: "bg-amber-500 text-white",
       urgent: metrics.actionNeeded > 0,
     },
     {
@@ -34,7 +33,6 @@ export default function OrderCommandMetrics({
       icon: ChefHat,
       accent: "from-blue-500/20 to-indigo-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30",
       activeBorder: "border-blue-500 ring-2 ring-blue-500/20",
-      badgeColor: "bg-blue-600 text-white",
       urgent: false,
     },
     {
@@ -45,7 +43,6 @@ export default function OrderCommandMetrics({
       icon: PackageCheck,
       accent: "from-indigo-500/20 to-violet-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/30",
       activeBorder: "border-indigo-500 ring-2 ring-indigo-500/20",
-      badgeColor: "bg-indigo-600 text-white",
       urgent: false,
     },
     {
@@ -56,7 +53,6 @@ export default function OrderCommandMetrics({
       icon: Bike,
       accent: "from-sky-500/20 to-teal-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30",
       activeBorder: "border-sky-500 ring-2 ring-sky-500/20",
-      badgeColor: "bg-sky-600 text-white",
       urgent: false,
     },
   ];
@@ -71,21 +67,17 @@ export default function OrderCommandMetrics({
           <button
             key={card.id}
             type="button"
-            onClick={() => onSelectFilter(isSelected ? "all" : card.id)}
+            aria-pressed={isSelected}
+            onClick={() => onSelectFilter?.(isSelected ? "all" : card.id)}
             className={`group text-left p-4 rounded-2xl border transition-all duration-200 relative overflow-hidden bg-white dark:bg-stone-900/90 shadow-xs hover:shadow-md cursor-pointer ${
               isSelected
                 ? `${card.activeBorder} shadow-md`
                 : "border-stone-200/80 dark:border-white/10 hover:border-stone-300 dark:hover:border-white/20"
             }`}
           >
-            {/* Background subtle gradient */}
-            <div
-              className={`absolute -right-4 -bottom-4 w-24 h-24 rounded-full bg-gradient-to-br ${card.accent} opacity-30 blur-xl pointer-events-none transition group-hover:scale-125`}
-            />
-
             <div className="flex items-center justify-between mb-2">
               <span
-                className={`p-2 rounded-xl border flex items-center justify-center ${card.accent}`}
+                className={`p-2 rounded-xl border flex items-center justify-center bg-gradient-to-br ${card.accent}`}
               >
                 <Icon size={18} />
               </span>

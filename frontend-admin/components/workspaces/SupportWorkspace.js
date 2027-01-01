@@ -1,20 +1,12 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import {
   Headphones,
   Search,
   Phone,
-  MapPin,
-  Clock,
-  Package,
-  Receipt,
-  Truck,
-  CheckCircle2,
   AlertCircle,
   RefreshCw,
-  MessageSquare,
-  User,
 } from "lucide-react";
 
 export default function SupportWorkspace({ restaurantName = "" }) {
@@ -26,64 +18,111 @@ export default function SupportWorkspace({ restaurantName = "" }) {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [supportNote, setSupportNote] = useState("");
   const [savingNote, setSavingNote] = useState(false);
+  const [noteError, setNoteError] = useState("");
+  const abortControllerRef = useRef(null);
 
-  async function loadOrders(isSilent = false) {
+  const loadOrders = useCallback(async (isSilent = false) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       if (!isSilent) setLoading(true);
       else setRefreshing(true);
       setError("");
 
-      const res = await fetch("/api/restaurant/orders");
-      const data = await res.json();
-      if (data.success && Array.isArray(data.orders)) {
+      const res = await fetch("/api/restaurant/orders", {
+        signal: controller.signal,
+      });
+
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok) {
+        setError(data?.message || data?.error || `Failed to load orders (HTTP ${res.status}).`);
+        return;
+      }
+
+      if (data?.success && Array.isArray(data.orders)) {
         setOrders(data.orders);
-        if (!selectedOrder && data.orders.length > 0) {
-          setSelectedOrder(data.orders[0]);
-        }
+        setSelectedOrder((prev) => {
+          if (!prev) return data.orders[0] || null;
+          const updated = data.orders.find((o) => o._id === prev._id);
+          return updated || data.orders[0] || null;
+        });
       } else {
-        setError(data.message || data.error || "Failed to load orders.");
+        setError(data?.message || data?.error || "Failed to load orders.");
       }
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error("Support load error:", err);
       setError("Network error fetching orders.");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (abortControllerRef.current === controller) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadOrders();
-  }, []);
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, [loadOrders]);
 
   async function handleSaveNote() {
-    if (!selectedOrder || !supportNote.trim()) return;
+    const trimmed = supportNote.trim();
+    if (!selectedOrder || !trimmed) return;
+    const targetOrderId = selectedOrder._id;
+
     try {
       setSavingNote(true);
+      setNoteError("");
       const updatedNotes = selectedOrder.notes
-        ? `${selectedOrder.notes} | [Support ${new Date().toLocaleTimeString()}]: ${supportNote}`
-        : `[Support ${new Date().toLocaleTimeString()}]: ${supportNote}`;
+        ? `${selectedOrder.notes} | [Support ${new Date().toLocaleTimeString()}]: ${trimmed}`
+        : `[Support ${new Date().toLocaleTimeString()}]: ${trimmed}`;
 
       const res = await fetch("/api/restaurant/orders", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          orderId: selectedOrder._id,
+          orderId: targetOrderId,
           notes: updatedNotes,
         }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setOrders((prev) =>
-          prev.map((o) => (o._id === selectedOrder._id ? { ...o, notes: updatedNotes } : o))
-        );
-        setSelectedOrder((prev) => ({ ...prev, notes: updatedNotes }));
-        setSupportNote("");
-      } else {
-        alert(data.message || "Failed to save support note.");
+
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
       }
+
+      if (!res.ok || !data?.success) {
+        setNoteError(data?.message || data?.error || `Failed to save support note (HTTP ${res.status}).`);
+        return;
+      }
+
+      setOrders((prev) =>
+        prev.map((o) => (o._id === targetOrderId ? { ...o, notes: updatedNotes } : o))
+      );
+      setSelectedOrder((prev) =>
+        prev && prev._id === targetOrderId ? { ...prev, notes: updatedNotes } : prev
+      );
+      setSupportNote("");
     } catch (err) {
       console.error("Save note error:", err);
+      setNoteError("Network error saving support note.");
     } finally {
       setSavingNote(false);
     }
@@ -94,9 +133,9 @@ export default function SupportWorkspace({ restaurantName = "" }) {
     const q = searchQuery.toLowerCase().trim();
     return orders.filter(
       (o) =>
-        o.orderId?.toLowerCase().includes(q) ||
-        o.address?.fullName?.toLowerCase().includes(q) ||
-        o.address?.phone?.includes(q)
+        String(o.orderId ?? "").toLowerCase().includes(q) ||
+        String(o.address?.fullName ?? "").toLowerCase().includes(q) ||
+        String(o.address?.phone ?? "").toLowerCase().includes(q)
     );
   }, [orders, searchQuery]);
 
@@ -106,8 +145,8 @@ export default function SupportWorkspace({ restaurantName = "" }) {
       <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-bold mb-2 border border-rose-500/20">
-              <Headphones size={14} className="text-rose-500" />
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-bold mb-2 border border-rose-500/20">
+              <Headphones size={14} className="text-rose-600 dark:text-rose-300" />
               <span>CUSTOMER SUPPORT & ORDER LOOKUP</span>
               {restaurantName && <span>• {restaurantName}</span>}
             </div>
@@ -120,7 +159,7 @@ export default function SupportWorkspace({ restaurantName = "" }) {
           </div>
 
           <button
-            onClick={() => loadOrders(false)}
+            onClick={() => loadOrders(orders.length > 0)}
             disabled={refreshing || loading}
             className="inline-flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs shadow-xs transition active:scale-95 cursor-pointer disabled:opacity-70 self-start md:self-auto"
           >
@@ -129,6 +168,24 @@ export default function SupportWorkspace({ restaurantName = "" }) {
           </button>
         </div>
       </div>
+
+      {error && orders.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-xs text-rose-700 dark:text-rose-300"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle size={15} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            onClick={() => loadOrders(true)}
+            className="font-bold underline hover:no-underline cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* ── SEARCH & TWO COLUMN WORKSPACE ───────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -139,6 +196,7 @@ export default function SupportWorkspace({ restaurantName = "" }) {
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
               <input
                 type="text"
+                aria-label="Search orders by phone, customer name, or order ID"
                 placeholder="Lookup phone, customer or order ID..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -150,13 +208,27 @@ export default function SupportWorkspace({ restaurantName = "" }) {
           <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-2 shadow-xs max-h-[600px] overflow-y-auto divide-y divide-stone-100 dark:divide-white/5">
             {loading ? (
               <div className="py-12 text-center text-stone-400 text-xs">Loading orders...</div>
+            ) : error && orders.length === 0 ? (
+              <div role="alert" className="py-8 px-4 text-center space-y-2">
+                <AlertCircle size={20} className="mx-auto text-rose-600 dark:text-rose-300" />
+                <p className="text-xs font-medium text-rose-700 dark:text-rose-300">{error}</p>
+                <button
+                  onClick={() => loadOrders(false)}
+                  className="text-xs font-bold text-rose-700 dark:text-rose-300 underline hover:no-underline cursor-pointer"
+                >
+                  Try again
+                </button>
+              </div>
             ) : filteredOrders.length === 0 ? (
               <div className="py-8 text-center text-stone-400 text-xs">No matching orders found.</div>
             ) : (
               filteredOrders.map((o) => (
                 <button
                   key={o._id}
-                  onClick={() => setSelectedOrder(o)}
+                  onClick={() => {
+                    setSelectedOrder(o);
+                    setNoteError("");
+                  }}
                   className={`w-full text-left p-3 rounded-xl transition cursor-pointer ${
                     selectedOrder?._id === o._id
                       ? "bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40"
@@ -165,7 +237,7 @@ export default function SupportWorkspace({ restaurantName = "" }) {
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-extrabold text-xs text-stone-900 dark:text-white">
-                      #{o.orderId || o._id.slice(-6).toUpperCase()}
+                      #{o.orderId || o._id?.slice(-6).toUpperCase() || "N/A"}
                     </span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-100 dark:bg-white/10 text-stone-600 dark:text-stone-300">
                       {o.status?.toUpperCase()}
@@ -195,9 +267,9 @@ export default function SupportWorkspace({ restaurantName = "" }) {
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="text-lg font-black text-stone-900 dark:text-white">
-                      Order #{selectedOrder.orderId || selectedOrder._id.slice(-6).toUpperCase()}
+                      Order #{selectedOrder.orderId || selectedOrder._id?.slice(-6).toUpperCase() || "N/A"}
                     </h3>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20">
                       {selectedOrder.status?.toUpperCase()}
                     </span>
                   </div>
@@ -283,22 +355,38 @@ export default function SupportWorkspace({ restaurantName = "" }) {
                 )}
 
                 {/* Add note input */}
-                <div className="flex gap-2 pt-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSaveNote();
+                  }}
+                  className="flex gap-2 pt-2"
+                >
                   <input
                     type="text"
+                    aria-label="Add support note"
                     placeholder="Append support issue note (e.g. called customer, requested sauce)..."
                     value={supportNote}
-                    onChange={(e) => setSupportNote(e.target.value)}
+                    onChange={(e) => {
+                      setSupportNote(e.target.value);
+                      if (noteError) setNoteError("");
+                    }}
                     className="flex-1 px-3 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-800 dark:text-stone-200 focus:outline-hidden focus:ring-2 focus:ring-rose-500"
                   />
                   <button
-                    onClick={handleSaveNote}
+                    type="submit"
                     disabled={savingNote || !supportNote.trim()}
                     className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-xs transition disabled:opacity-50 cursor-pointer"
                   >
                     {savingNote ? "Saving..." : "Add Note"}
                   </button>
-                </div>
+                </form>
+                {noteError && (
+                  <div role="alert" className="flex items-center gap-1.5 text-xs text-rose-700 dark:text-rose-300 pt-1">
+                    <AlertCircle size={13} className="shrink-0" />
+                    <span>{noteError}</span>
+                  </div>
+                )}
               </div>
             </div>
           ) : (

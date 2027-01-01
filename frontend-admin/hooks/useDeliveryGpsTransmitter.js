@@ -66,6 +66,14 @@ export function useDeliveryGpsTransmitter() {
   const isSendingRef = useRef(false);
   const pendingPositionRef = useRef(null);
   const throttleTimerRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Sync ref with state
   useEffect(() => {
@@ -75,25 +83,39 @@ export function useDeliveryGpsTransmitter() {
   /**
    * Screen Wake Lock management (prevents mobile screen sleep during transit)
    */
-  const releaseWakeLock = useCallback(() => {
-    if (wakeLockRef.current) {
+  const releaseWakeLock = useCallback(async () => {
+    const sentinel = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (sentinel) {
       try {
-        wakeLockRef.current.release();
+        await sentinel.release();
       } catch {
-        // ignore
+        // ignore release failures
       }
-      wakeLockRef.current = null;
+    }
+    if (isMountedRef.current) {
       setWakeLockActive(false);
     }
   }, []);
 
   const requestWakeLock = useCallback(async () => {
     if (typeof window === "undefined" || !("wakeLock" in navigator)) return;
+    if (wakeLockRef.current && !wakeLockRef.current.released) return;
     try {
-      wakeLockRef.current = await navigator.wakeLock.request("screen");
+      const sentinel = await navigator.wakeLock.request("screen");
+      if (!isMountedRef.current || watchIdRef.current === null) {
+        sentinel.release().catch(() => {});
+        return;
+      }
+      wakeLockRef.current = sentinel;
       setWakeLockActive(true);
-      wakeLockRef.current.addEventListener("release", () => {
-        setWakeLockActive(false);
+      sentinel.addEventListener("release", () => {
+        if (wakeLockRef.current === sentinel) {
+          wakeLockRef.current = null;
+        }
+        if (isMountedRef.current) {
+          setWakeLockActive(false);
+        }
       });
     } catch (err) {
       // Wake lock request can fail due to low battery or system policy; non-critical
@@ -118,12 +140,17 @@ export function useDeliveryGpsTransmitter() {
       isSendingRef.current = false;
       releaseWakeLock();
 
-      setTrackingStatus(reason);
       if (reason === "stopped" || reason === "unauthorized") {
-        setActiveOrderId(null);
-        setActiveOrder(null);
+        activeOrderIdRef.current = null;
         lastSentLocationRef.current = null;
         lastSentTimeRef.current = 0;
+      }
+      if (isMountedRef.current) {
+        setTrackingStatus(reason);
+        if (reason === "stopped" || reason === "unauthorized") {
+          setActiveOrderId(null);
+          setActiveOrder(null);
+        }
       }
     },
     [releaseWakeLock]
@@ -170,6 +197,10 @@ export function useDeliveryGpsTransmitter() {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
+          signal:
+            typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+              ? AbortSignal.timeout(10000)
+              : undefined,
         });
 
         const data = await res.json().catch(() => ({}));

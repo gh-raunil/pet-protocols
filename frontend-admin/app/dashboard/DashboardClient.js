@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -14,17 +14,10 @@ import {
   RefreshCw,
   Calendar,
   Search,
-  CheckCircle2,
-  CalendarDays,
-  Sparkles,
   TrendingUp,
   Printer,
-  Banknote,
-  User,
   ChefHat,
   AlertTriangle,
-  Receipt,
-  Store,
   Play,
 } from "lucide-react";
 import toast from "react-hot-toast";
@@ -64,28 +57,29 @@ export default function DashboardClient() {
   const [stats, setStats] = useState(null);
   const [recentOrders, setRecentOrders] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [kitchenActive, setKitchenActive] = useState(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("restaurant_kitchen_active") !== "false";
-    }
-    return true;
-  });
+  const [error, setError] = useState(null);
+  const [kitchenActive, setKitchenActive] = useState(true);
   const [isUpdatingKitchen, setIsUpdatingKitchen] = useState(false);
 
-  // Synchronize kitchen status across all tabs and components
+  // Hydrate kitchen status from localStorage after mount and synchronize across tabs/components
   useEffect(() => {
+    try {
+      const saved = localStorage.getItem("restaurant_kitchen_active");
+      if (saved !== null) {
+        setKitchenActive(saved !== "false");
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
     function handleKitchenChange(e) {
       if (e.detail && typeof e.detail.active === "boolean") {
-        setTimeout(() => {
-          setKitchenActive(e.detail.active);
-        }, 0);
+        setKitchenActive(e.detail.active);
       }
     }
     function handleStorage(e) {
       if (e.key === "restaurant_kitchen_active") {
-        setTimeout(() => {
-          setKitchenActive(e.newValue !== "false");
-        }, 0);
+        setKitchenActive(e.newValue !== "false");
       }
     }
     window.addEventListener("pet_protocols_kitchen_active_changed", handleKitchenChange);
@@ -109,19 +103,26 @@ export default function DashboardClient() {
           acceptingOrders: nextState,
         }),
       });
-      const data = await res.json();
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
 
-      if (res.ok && data.success !== false) {
+      if (res.ok && data?.success !== false) {
         setKitchenActive(nextState);
         if (typeof window !== "undefined") {
-          localStorage.setItem("restaurant_kitchen_active", String(nextState));
-          queueMicrotask(() => {
-            window.dispatchEvent(
-              new CustomEvent("pet_protocols_kitchen_active_changed", {
-                detail: { active: nextState },
-              })
-            );
-          });
+          try {
+            localStorage.setItem("restaurant_kitchen_active", String(nextState));
+          } catch {
+            // Ignore storage access errors
+          }
+          window.dispatchEvent(
+            new CustomEvent("pet_protocols_kitchen_active_changed", {
+              detail: { active: nextState },
+            })
+          );
         }
         if (nextState) {
           toast.success("Accepting orders — storefront is now open.");
@@ -129,7 +130,7 @@ export default function DashboardClient() {
           toast.success("Orders paused — storefront is temporarily closed.");
         }
       } else {
-        toast.error(data.message || "Failed to update restaurant status.");
+        toast.error(data?.message || "Failed to update restaurant status.");
       }
     } catch (err) {
       console.error("Failed to toggle restaurant status:", err);
@@ -139,14 +140,18 @@ export default function DashboardClient() {
     }
   };
 
-  // Today's date in YYYY-MM-DD
+  // Today's date in YYYY-MM-DD (IST)
   const todayStr = useMemo(() => {
-    const d = new Date();
-    return d.toISOString().split("T")[0];
+    return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   }, []);
 
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [searchQuery, setSearchQuery] = useState("");
+  const searchQueryRef = useRef(searchQuery);
+  useEffect(() => {
+    searchQueryRef.current = searchQuery;
+  }, [searchQuery]);
+  const abortControllerRef = useRef(null);
 
   // Route protection
   useEffect(() => {
@@ -155,31 +160,68 @@ export default function DashboardClient() {
     }
   }, [status, router]);
 
-  async function fetchDashboard(date = selectedDate, query = searchQuery) {
+  const fetchDashboard = useCallback(async (date, query = "") => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       setLoading(true);
+      setError(null);
       const params = new URLSearchParams();
       if (date) params.append("date", date);
       if (query) params.append("search", query.trim());
 
-      const res = await fetch(`/api/restaurant/stats?${params.toString()}`);
-      const data = await res.json();
-      if (data.success) {
+      const res = await fetch(`/api/restaurant/stats?${params.toString()}`, {
+        signal: controller.signal,
+      });
+
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok || !data?.success) {
+        if (!controller.signal.aborted) {
+          setError(data?.message || `Failed to load dashboard data (${res.status}).`);
+        }
+        return;
+      }
+
+      if (!controller.signal.aborted) {
         setStats(data.stats);
         setRecentOrders(data.recentOrders || []);
       }
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error("Dashboard fetch error:", err);
+      if (!controller.signal.aborted) {
+        setError("Network error while loading dashboard data. Please try again.");
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }
+  }, []);
+
+  const sessionUserKey =
+    session?.user?.restaurantId || session?.user?.id || session?.user?.email || null;
 
   useEffect(() => {
-    if (session?.user) {
-      fetchDashboard(selectedDate, searchQuery);
+    if (sessionUserKey) {
+      fetchDashboard(selectedDate, searchQueryRef.current);
     }
-  }, [session, selectedDate]);
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, [sessionUserKey, selectedDate, fetchDashboard]);
 
   // Handle Search submit / change
   function handleSearch(e) {
@@ -189,13 +231,14 @@ export default function DashboardClient() {
 
   const restaurantName = stats?.restaurantName || session?.user?.restaurantName || "Partner Kitchen";
 
-  // Min selectable date: restaurant createdAt date
+  // Min selectable date: restaurant createdAt date (IST)
   const restaurantCreatedAt = stats?.restaurantCreatedAt;
   const minSelectableDate = useMemo(() => {
     if (restaurantCreatedAt) {
-      try {
-        return new Date(restaurantCreatedAt).toISOString().split("T")[0];
-      } catch (e) {}
+      const parsed = new Date(restaurantCreatedAt);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      }
     }
     return "2024-01-01";
   }, [restaurantCreatedAt]);
@@ -228,11 +271,54 @@ export default function DashboardClient() {
 
   const statusStyles = {
     pending: "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20",
+    confirmed: "bg-cyan-500/10 text-cyan-700 dark:text-cyan-400 border border-cyan-500/20",
     preparing: "bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/20",
+    ready: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border border-indigo-500/20",
     out_for_delivery: "bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20",
     delivered: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20",
     cancelled: "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20",
   };
+
+  const getPaymentBadge = (order) => {
+    const method = (order.paymentMethod || "").toLowerCase();
+    const payStatus = (order.paymentStatus || "").toLowerCase();
+    if (method.includes("cod") || method.includes("cash")) {
+      return {
+        label: "COD",
+        className:
+          "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20",
+      };
+    }
+    if (payStatus === "pending") {
+      return {
+        label: "Pending",
+        className:
+          "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20",
+      };
+    }
+    if (payStatus === "failed") {
+      return {
+        label: "Failed",
+        className:
+          "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20",
+      };
+    }
+    if (payStatus === "refunded") {
+      return {
+        label: "Refunded",
+        className:
+          "bg-stone-500/10 text-stone-700 dark:text-stone-300 border border-stone-500/20",
+      };
+    }
+    return {
+      label: "Paid",
+      className:
+        "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20",
+    };
+  };
+
+  const formatStatusLabel = (orderStatus) =>
+    (orderStatus || "unknown").replaceAll("_", " ");
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6 font-jakarta">
@@ -264,19 +350,19 @@ export default function DashboardClient() {
       )}
 
       {/* ── TOP OPERATIONAL COMMAND HEADER ──────────────────────────── */}
-      <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-5 sm:p-6 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 border border-stone-200/90 dark:border-white/10 rounded-2xl p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2.5 mb-1.5 flex-wrap">
-              <h1 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white tracking-tight">
+              <h1 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white tracking-tight break-words">
                 {restaurantName}
               </h1>
-              <span className="text-[11px] font-mono text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-500/10 px-2.5 py-0.5 rounded-md border border-orange-200 dark:border-orange-500/20 font-bold tracking-wider">
+              <span className="text-[11px] font-mono text-orange-700 dark:text-orange-400 bg-orange-50 dark:bg-orange-500/10 px-2.5 py-0.5 rounded-md border border-orange-200 dark:border-orange-500/20 font-bold tracking-wider">
                 STORE ID: {(session?.user?.restaurantId?.slice(-6) || "PARTNER").toUpperCase()}
               </span>
             </div>
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              Kitchen operations overview, daily revenue, and real-time order stream.
+            <p className="text-xs text-stone-600 dark:text-stone-400">
+              Kitchen operations overview, daily revenue, and recent order feed.
             </p>
           </div>
 
@@ -284,7 +370,7 @@ export default function DashboardClient() {
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/products"
-              className="inline-flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white font-bold px-3.5 py-2 rounded-xl text-xs transition shadow-xs active:scale-95"
+              className="inline-flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white font-bold px-3.5 py-2.5 sm:py-2 rounded-xl text-xs transition shadow-xs active:scale-95 min-h-[38px]"
             >
               <PlusCircle size={14} />
               <span>Add Dish</span>
@@ -292,15 +378,15 @@ export default function DashboardClient() {
 
             <Link
               href="/orders"
-              className="inline-flex items-center gap-1.5 bg-stone-100 dark:bg-white/5 hover:bg-stone-200/80 dark:hover:bg-white/10 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-white/10 font-bold px-3.5 py-2 rounded-xl text-xs transition active:scale-95"
+              className="inline-flex items-center gap-1.5 bg-stone-100 dark:bg-white/5 hover:bg-stone-200/80 dark:hover:bg-white/10 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-white/10 font-bold px-3.5 py-2.5 sm:py-2 rounded-xl text-xs transition active:scale-95 min-h-[38px]"
             >
               <ShoppingBag size={14} />
-              <span>Live Queue</span>
+              <span>Order Queue</span>
             </Link>
 
             <Link
               href="/kitchen"
-              className="inline-flex items-center gap-1.5 bg-stone-100 dark:bg-white/5 hover:bg-stone-200/80 dark:hover:bg-white/10 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-white/10 font-bold px-3.5 py-2 rounded-xl text-xs transition active:scale-95"
+              className="inline-flex items-center gap-1.5 bg-stone-100 dark:bg-white/5 hover:bg-stone-200/80 dark:hover:bg-white/10 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-white/10 font-bold px-3.5 py-2.5 sm:py-2 rounded-xl text-xs transition active:scale-95 min-h-[38px]"
             >
               <ChefHat size={14} />
               <span>KDS Screen</span>
@@ -310,97 +396,97 @@ export default function DashboardClient() {
       </div>
 
       {/* ── 5 ESSENTIAL KPI CARDS ───────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
         {/* 1. Total Revenue */}
-        <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:border-orange-500/40">
-          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+        <div className="bg-white dark:bg-slate-900 border border-stone-200/90 dark:border-white/10 rounded-2xl p-3.5 sm:p-5 shadow-xs transition hover:border-orange-500/40 min-w-0">
+          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2 gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
               Total Revenue
             </span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold shrink-0">
               <IndianRupee size={16} />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white font-mono">
+          <p className="text-lg sm:text-2xl font-black text-stone-900 dark:text-white font-mono break-all">
             ₹{stats?.totalRevenue || 0}
           </p>
-          <span className="text-[10px] text-stone-400 mt-0.5 block">All-time lifetime</span>
+          <span className="text-[10px] text-stone-500 dark:text-stone-400 mt-0.5 block">All-time lifetime</span>
         </div>
 
         {/* 2. Total Orders */}
-        <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:border-orange-500/40">
-          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+        <div className="bg-white dark:bg-slate-900 border border-stone-200/90 dark:border-white/10 rounded-2xl p-3.5 sm:p-5 shadow-xs transition hover:border-orange-500/40 min-w-0">
+          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2 gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
               Total Orders
             </span>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold shrink-0">
               <ShoppingBag size={16} />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white font-mono">
+          <p className="text-lg sm:text-2xl font-black text-stone-900 dark:text-white font-mono break-all">
             {stats?.totalOrders || 0}
           </p>
-          <span className="text-[10px] text-stone-400 mt-0.5 block">All-time tickets</span>
+          <span className="text-[10px] text-stone-500 dark:text-stone-400 mt-0.5 block">All-time tickets</span>
         </div>
 
         {/* 3. Menu Dishes */}
-        <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:border-orange-500/40">
-          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+        <div className="bg-white dark:bg-slate-900 border border-stone-200/90 dark:border-white/10 rounded-2xl p-3.5 sm:p-5 shadow-xs transition hover:border-orange-500/40 min-w-0">
+          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2 gap-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
               Menu Dishes
             </span>
-            <div className="w-8 h-8 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 flex items-center justify-center font-bold shrink-0">
               <UtensilsCrossed size={16} />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white font-mono">
+          <p className="text-lg sm:text-2xl font-black text-stone-900 dark:text-white font-mono break-all">
             {stats?.totalProducts || 0}
           </p>
-          <span className="text-[10px] text-stone-400 mt-0.5 block">Catalog items</span>
+          <span className="text-[10px] text-stone-500 dark:text-stone-400 mt-0.5 block">Catalog items</span>
         </div>
 
         {/* 4. Today's Revenue */}
-        <div className="bg-white dark:bg-[#10141f] border border-orange-500/30 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:border-orange-500">
-          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-orange-600 dark:text-orange-400 flex items-center gap-1">
-              <TrendingUp size={12} /> Today's Rev
+        <div className="bg-white dark:bg-slate-900 border border-orange-500/30 rounded-2xl p-3.5 sm:p-5 shadow-xs transition hover:border-orange-500 min-w-0">
+          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2 gap-1">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-orange-700 dark:text-orange-400 flex items-center gap-1">
+              <TrendingUp size={12} className="shrink-0" /> Today&apos;s Rev
             </span>
-            <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center font-bold shrink-0">
               <IndianRupee size={16} />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black text-orange-600 dark:text-orange-400 font-mono">
+          <p className="text-lg sm:text-2xl font-black text-orange-600 dark:text-orange-400 font-mono break-all">
             ₹{stats?.todayRevenue || 0}
           </p>
-          <span className="text-[10px] font-bold text-orange-600/80 dark:text-orange-400/80 mt-0.5 block">
-            Today's collection
+          <span className="text-[10px] font-bold text-orange-700/80 dark:text-orange-400/80 mt-0.5 block">
+            Today&apos;s collection
           </span>
         </div>
 
         {/* 5. Today's Orders */}
-        <div className="col-span-2 lg:col-span-1 bg-white dark:bg-[#10141f] border border-blue-500/30 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:border-blue-500">
-          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-600 dark:text-blue-400">
-              Today's Orders
+        <div className="col-span-2 lg:col-span-1 bg-white dark:bg-slate-900 border border-blue-500/30 rounded-2xl p-3.5 sm:p-5 shadow-xs transition hover:border-blue-500 min-w-0">
+          <div className="flex items-center justify-between text-stone-500 dark:text-stone-400 mb-2 gap-1">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+              Today&apos;s Orders
             </span>
-            <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold shrink-0">
               <ShoppingBag size={16} />
             </div>
           </div>
-          <p className="text-xl sm:text-2xl font-black text-blue-600 dark:text-blue-400 font-mono">
+          <p className="text-lg sm:text-2xl font-black text-blue-600 dark:text-blue-400 font-mono break-all">
             {stats?.todayOrders || 0}
           </p>
-          <span className="text-[10px] font-bold text-blue-600/80 dark:text-blue-400/80 mt-0.5 block">
+          <span className="text-[10px] font-bold text-blue-700/80 dark:text-blue-400/80 mt-0.5 block">
             Received today
           </span>
         </div>
       </div>
 
       {/* ── FILTER TOOLBAR: DATE SELECTION & SEARCH BAR ─────────────── */}
-      <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+      <div className="bg-white dark:bg-slate-900 border border-stone-200/90 dark:border-white/10 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         {/* Date Picker */}
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5 bg-stone-50 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs">
+          <div className="flex items-center gap-1.5 bg-stone-50 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs min-h-[38px]">
             <Calendar className="w-4 h-4 text-orange-500 shrink-0" />
             <span className="font-bold text-stone-700 dark:text-stone-300 shrink-0">Filter Date:</span>
             <input
@@ -409,6 +495,7 @@ export default function DashboardClient() {
               min={minSelectableDate}
               max={todayStr}
               onChange={(e) => setSelectedDate(e.target.value)}
+              aria-label="Filter orders by date"
               className="bg-transparent text-stone-900 dark:text-white font-mono font-bold outline-none cursor-pointer text-xs"
             />
           </div>
@@ -416,10 +503,10 @@ export default function DashboardClient() {
           <button
             type="button"
             onClick={() => setSelectedDate(todayStr)}
-            className={`px-3 py-2 rounded-xl text-xs font-bold transition shrink-0 cursor-pointer ${
+            className={`px-3 py-2 rounded-xl text-xs font-bold transition shrink-0 cursor-pointer min-h-[38px] ${
               isTodaySelected
                 ? "bg-orange-500 text-white shadow-xs"
-                : "bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300"
+                : "bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300"
             }`}
           >
             Today
@@ -435,24 +522,26 @@ export default function DashboardClient() {
         </div>
 
         {/* Search by Order ID or Customer Name */}
-        <form onSubmit={handleSearch} className="flex items-center gap-1.5 sm:gap-2 flex-1 w-full max-w-md">
-          <div className="flex items-center flex-1 bg-stone-50 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 sm:px-3 py-2 focus-within:border-orange-500 transition min-w-0">
-            <Search className="w-3.5 h-3.5 text-stone-400 shrink-0 mr-2" />
+        <form onSubmit={handleSearch} className="flex items-center gap-1.5 sm:gap-2 flex-1 w-full max-w-md flex-wrap sm:flex-nowrap">
+          <div className="flex items-center flex-1 bg-stone-50 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 sm:px-3 py-1.5 focus-within:border-orange-500 transition min-w-[160px] min-h-[38px]">
+            <Search className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400 shrink-0 mr-2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search order # or customer..."
-              className="w-full bg-transparent text-stone-900 dark:text-white placeholder-stone-400 text-xs outline-none min-w-0"
+              aria-label="Search orders by ID or customer name"
+              className="w-full bg-transparent text-stone-900 dark:text-white placeholder-stone-500 dark:placeholder-stone-400 text-xs outline-none min-w-0"
             />
             {searchQuery && (
               <button
                 type="button"
+                aria-label="Clear search"
                 onClick={() => {
                   setSearchQuery("");
                   fetchDashboard(selectedDate, "");
                 }}
-                className="text-stone-400 hover:text-stone-700 dark:hover:text-white text-xs px-1 cursor-pointer"
+                className="text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-white text-xs p-1.5 -mr-1 min-w-[30px] min-h-[30px] flex items-center justify-center cursor-pointer"
               >
                 ✕
               </button>
@@ -461,7 +550,7 @@ export default function DashboardClient() {
 
           <button
             type="submit"
-            className="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs transition shadow-xs shrink-0 active:scale-95 cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs transition shadow-xs shrink-0 active:scale-95 cursor-pointer min-h-[38px]"
           >
             Search
           </button>
@@ -470,7 +559,8 @@ export default function DashboardClient() {
             type="button"
             onClick={() => fetchDashboard(selectedDate, searchQuery)}
             disabled={loading}
-            className="p-2 sm:px-3 sm:py-2 rounded-xl bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-white/10 font-bold text-xs transition shadow-xs shrink-0 active:scale-95 flex items-center gap-1.5 cursor-pointer"
+            aria-label="Refresh dashboard data"
+            className="p-2 sm:px-3 sm:py-2 rounded-xl bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-white/10 font-bold text-xs transition shadow-xs shrink-0 active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer min-h-[38px] min-w-[38px] disabled:opacity-50"
             title="Refresh Dashboard data"
           >
             <RefreshCw size={13} className={loading ? "animate-spin text-orange-500" : ""} />
@@ -480,22 +570,22 @@ export default function DashboardClient() {
       </div>
 
       {/* ── OPERATIONAL ORDERS TABLE & FEED ─────────────────────────── */}
-      <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl shadow-xs overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-stone-200/90 dark:border-white/10 rounded-2xl shadow-xs overflow-hidden">
         {/* Table Header */}
         <div className="p-4 sm:p-5 border-b border-stone-100 dark:border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
             <h2 className="text-sm sm:text-base font-bold text-stone-900 dark:text-white tracking-tight">
-              {isTodaySelected ? "Today's Live Orders" : `Orders for ${selectedDate}`}
+              {isTodaySelected ? "Today's Orders" : `Orders for ${selectedDate}`}
             </h2>
-            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400 bg-stone-100 dark:bg-white/5 border border-stone-200/80 dark:border-white/10 px-2 py-0.5 rounded-full">
+            <span className="text-[11px] font-bold text-stone-600 dark:text-stone-400 bg-stone-100 dark:bg-white/5 border border-stone-200/80 dark:border-white/10 px-2 py-0.5 rounded-full">
               {displayedRecentOrders.length} {displayedRecentOrders.length === 1 ? "ticket" : "tickets"}
             </span>
           </div>
 
           <Link
             href="/orders"
-            className="inline-flex items-center gap-1 text-xs font-bold text-orange-600 dark:text-orange-400 hover:text-orange-700 dark:hover:text-orange-300 transition"
+            className="inline-flex items-center gap-1 text-xs font-bold text-orange-600 dark:text-orange-400 hover:text-orange-700 dark:hover:text-orange-300 transition min-h-[32px]"
           >
             <span>Open Kitchen Queue</span>
             <ArrowRight size={13} />
@@ -506,11 +596,24 @@ export default function DashboardClient() {
         {loading ? (
           <div className="py-16 flex flex-col items-center justify-center gap-2 text-orange-500">
             <RefreshCw className="animate-spin w-6 h-6" />
-            <p className="text-xs text-stone-500">Refreshing kitchen stream...</p>
+            <p className="text-xs text-stone-600 dark:text-stone-400">Refreshing kitchen feed...</p>
+          </div>
+        ) : error ? (
+          <div className="text-center py-12 px-4 space-y-3" role="alert">
+            <AlertTriangle className="w-9 h-9 mx-auto text-rose-500" />
+            <p className="text-xs font-bold text-rose-700 dark:text-rose-300">{error}</p>
+            <button
+              type="button"
+              onClick={() => fetchDashboard(selectedDate, searchQuery)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs transition shadow-xs active:scale-95 cursor-pointer min-h-[38px]"
+            >
+              <RefreshCw size={13} />
+              <span>Retry</span>
+            </button>
           </div>
         ) : displayedRecentOrders.length === 0 ? (
           <div className="text-center py-12 px-4">
-            <ShoppingBag className="w-9 h-9 mx-auto mb-2 text-stone-400" />
+            <ShoppingBag className="w-9 h-9 mx-auto mb-2 text-stone-500 dark:text-stone-400" />
             <p className="text-xs font-bold text-stone-700 dark:text-stone-300">
               {searchQuery
                 ? "No matching orders found"
@@ -518,10 +621,10 @@ export default function DashboardClient() {
                 ? "No orders placed today yet"
                 : `No orders found for ${selectedDate}`}
             </p>
-            <p className="text-[11px] text-stone-400 mt-0.5">
+            <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
               {searchQuery
                 ? "Try searching with a different order ID or customer name."
-                : "Incoming customer orders will appear automatically."}
+                : "Click Refresh to check for incoming customer orders."}
             </p>
           </div>
         ) : (
@@ -530,7 +633,7 @@ export default function DashboardClient() {
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="bg-stone-50 dark:bg-white/[0.02] text-stone-400 dark:text-stone-500 font-bold uppercase text-[10px] tracking-wider border-b border-stone-100 dark:border-white/5">
+                  <tr className="bg-stone-50 dark:bg-white/[0.02] text-stone-500 dark:text-stone-400 font-bold uppercase text-[10px] tracking-wider border-b border-stone-100 dark:border-white/5">
                     <th className="py-3 px-4">Ticket</th>
                     <th className="py-3 px-4">Customer</th>
                     <th className="py-3 px-4">Ordered Items</th>
@@ -543,13 +646,7 @@ export default function DashboardClient() {
                 <tbody className="divide-y divide-stone-100 dark:divide-white/5 font-medium">
                   {displayedRecentOrders.map((order) => {
                     const uniqueId = formatOrderId(order);
-                    const shortCode = order.orderId?.includes("_")
-                      ? `#PET-${order.orderId.split("_")[1]}`
-                      : uniqueId;
-                    const isCod =
-                      (order.paymentMethod || "").toLowerCase().includes("cod") ||
-                      (order.paymentMethod || "").toLowerCase().includes("cash") ||
-                      order.paymentStatus === "pending";
+                    const paymentBadge = getPaymentBadge(order);
                     const elapsedInfo = getOrderElapsedInfo(
                       order.createdAt,
                       order.status,
@@ -564,9 +661,9 @@ export default function DashboardClient() {
                         <td className="py-3 px-4">
                           <span
                             title={uniqueId}
-                            className="font-mono text-xs font-bold text-stone-900 dark:text-stone-100 bg-stone-100 dark:bg-white/10 px-2 py-0.5 rounded border border-stone-200 dark:border-white/10"
+                            className="font-mono text-xs font-bold text-stone-900 dark:text-stone-100 bg-stone-100 dark:bg-white/10 px-2 py-0.5 rounded border border-stone-200 dark:border-white/10 whitespace-nowrap"
                           >
-                            {shortCode}
+                            {uniqueId}
                           </span>
                         </td>
                         <td className="py-3 px-4">
@@ -574,7 +671,7 @@ export default function DashboardClient() {
                             {order.address?.fullName || order.user?.name || "Customer"}
                           </div>
                           {order.address?.phone && (
-                            <div className="text-[10px] text-stone-400 font-mono">
+                            <div className="text-[10px] text-stone-500 dark:text-stone-400 font-mono">
                               {order.address.phone}
                             </div>
                           )}
@@ -588,7 +685,7 @@ export default function DashboardClient() {
                         </td>
                         <td className="py-3 px-4">
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${elapsedInfo.color}`}
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 whitespace-nowrap ${elapsedInfo.color}`}
                           >
                             <Clock size={10} />
                             <span>{elapsedInfo.text}</span>
@@ -599,24 +696,20 @@ export default function DashboardClient() {
                             <span className="font-mono font-extrabold text-stone-900 dark:text-white">
                               ₹{order.totalAmount}
                             </span>
-                            {isCod ? (
-                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                                COD
-                              </span>
-                            ) : (
-                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                                Paid
-                              </span>
-                            )}
+                            <span
+                              className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${paymentBadge.className}`}
+                            >
+                              {paymentBadge.label}
+                            </span>
                           </div>
                         </td>
                         <td className="py-3 px-4">
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider whitespace-nowrap ${
                               statusStyles[order.status] || "bg-stone-200 text-stone-700"
                             }`}
                           >
-                            {order.status}
+                            {formatStatusLabel(order.status)}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right">
@@ -625,13 +718,14 @@ export default function DashboardClient() {
                               type="button"
                               onClick={() => handlePrintKOT(order)}
                               title="Print KOT Slip"
-                              className="p-1.5 rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-white/10 transition cursor-pointer"
+                              aria-label={`Print KOT slip for ${uniqueId}`}
+                              className="p-2 rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-white/10 transition cursor-pointer min-w-[34px] min-h-[34px] flex items-center justify-center"
                             >
                               <Printer size={13} />
                             </button>
                             <Link
                               href={`/orders?orderId=${order._id}`}
-                              className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs transition shadow-xs flex items-center gap-1"
+                              className="px-2.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs transition shadow-xs flex items-center gap-1 min-h-[34px]"
                             >
                               <span>Manage</span>
                               <ArrowRight size={10} />
@@ -649,13 +743,7 @@ export default function DashboardClient() {
             <div className="md:hidden divide-y divide-stone-100 dark:divide-white/5">
               {displayedRecentOrders.map((order) => {
                 const uniqueId = formatOrderId(order);
-                const shortCode = order.orderId?.includes("_")
-                  ? `#PET-${order.orderId.split("_")[1]}`
-                  : uniqueId;
-                const isCod =
-                  (order.paymentMethod || "").toLowerCase().includes("cod") ||
-                  (order.paymentMethod || "").toLowerCase().includes("cash") ||
-                  order.paymentStatus === "pending";
+                const paymentBadge = getPaymentBadge(order);
                 const elapsedInfo = getOrderElapsedInfo(
                   order.createdAt,
                   order.status,
@@ -663,46 +751,48 @@ export default function DashboardClient() {
                 );
 
                 return (
-                  <div key={order._id} className="p-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-stone-900 dark:text-stone-100 bg-stone-100 dark:bg-white/10 px-2 py-0.5 rounded border border-stone-200 dark:border-white/10">
-                          {shortCode}
+                  <div key={order._id} className="p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-xs font-bold text-stone-900 dark:text-stone-100 bg-stone-100 dark:bg-white/10 px-2 py-0.5 rounded border border-stone-200 dark:border-white/10 whitespace-nowrap">
+                          {uniqueId}
                         </span>
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 ${elapsedInfo.color}`}
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 whitespace-nowrap ${elapsedInfo.color}`}
                         >
                           <Clock size={10} />
                           <span>{elapsedInfo.text}</span>
                         </span>
                       </div>
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider whitespace-nowrap ${
                           statusStyles[order.status] || "bg-stone-200 text-stone-700"
                         }`}
                       >
-                        {order.status}
+                        {formatStatusLabel(order.status)}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs">
-                      <div>
-                        <div className="font-bold text-stone-900 dark:text-stone-100">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-bold text-stone-900 dark:text-stone-100 truncate">
                           {order.address?.fullName || order.user?.name || "Customer"}
                         </div>
                         {order.address?.phone && (
-                          <div className="text-[10px] text-stone-400 font-mono">
+                          <div className="text-[10px] text-stone-500 dark:text-stone-400 font-mono">
                             {order.address.phone}
                           </div>
                         )}
                       </div>
-                      <div className="text-right">
+                      <div className="text-right shrink-0">
                         <div className="font-mono font-extrabold text-stone-900 dark:text-white">
                           ₹{order.totalAmount}
                         </div>
-                        <div className="text-[10px] text-stone-400 uppercase">
-                          {isCod ? "COD" : "Paid"}
-                        </div>
+                        <span
+                          className={`inline-block mt-0.5 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${paymentBadge.className}`}
+                        >
+                          {paymentBadge.label}
+                        </span>
                       </div>
                     </div>
 
@@ -712,17 +802,18 @@ export default function DashboardClient() {
                         .join(", ") || "No items specified"}
                     </div>
 
-                    <div className="flex items-center justify-end gap-2 pt-1">
+                    <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
                       <button
                         type="button"
                         onClick={() => handlePrintKOT(order)}
-                        className="px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-white/5 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-white/10 text-xs font-bold"
+                        aria-label={`Print KOT slip for ${uniqueId}`}
+                        className="px-3 py-2 rounded-lg bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-white/10 text-xs font-bold min-h-[38px] cursor-pointer"
                       >
                         Print KOT
                       </button>
                       <Link
                         href={`/orders?orderId=${order._id}`}
-                        className="px-3 py-1 rounded-lg bg-orange-500 text-white font-bold text-xs"
+                        className="inline-flex items-center justify-center px-3 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs min-h-[38px]"
                       >
                         Manage Order
                       </Link>

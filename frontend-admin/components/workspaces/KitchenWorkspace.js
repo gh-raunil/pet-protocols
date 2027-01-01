@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback } from "react";
+import toast from "react-hot-toast";
 import {
   ChefHat,
-  Clock,
   CheckCircle2,
   AlertCircle,
   Flame,
@@ -36,17 +36,38 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
   const [dismissReason, setDismissReason] = useState("Uncollected: Customer / rider did not arrive");
   const [customReason, setCustomReason] = useState("");
   const [now, setNow] = useState(() => Date.now());
+  const inFlightRef = useRef(false);
+  const abortControllerRef = useRef(null);
 
   const timeoutMinutes = restaurantObj?.orderingSettings?.uncollectedTimeoutMinutes || 60;
 
-  async function loadOrders(isSilent = false) {
+  const loadOrders = useCallback(async (isSilent = false) => {
+    if (isSilent && inFlightRef.current) return;
+    if (!isSilent && abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    inFlightRef.current = true;
+
     try {
       if (!isSilent) setLoading(true);
       else setRefreshing(true);
       setError("");
 
-      const res = await fetch("/api/restaurant/orders");
-      const data = await res.json();
+      const res = await fetch("/api/restaurant/orders", {
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        setError(
+          data?.message ||
+            data?.error ||
+            `Failed to load kitchen tickets (HTTP ${res.status}).`
+        );
+        return;
+      }
       if (data.success && Array.isArray(data.orders)) {
         setOrders(data.orders);
         if (data.restaurant) {
@@ -56,22 +77,56 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
         setError(data.message || data.error || "Failed to load kitchen tickets.");
       }
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error("KDS load error:", err);
       setError("Network error fetching live kitchen orders.");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (abortControllerRef.current === controller) {
+        inFlightRef.current = false;
+        abortControllerRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadOrders();
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
       setNow(Date.now());
       loadOrders(true);
     }, 15000);
-    return () => clearInterval(interval);
-  }, []);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        setNow(Date.now());
+        loadOrders(true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      abortControllerRef.current?.abort();
+    };
+  }, [loadOrders]);
+
+  useEffect(() => {
+    if (!dismissPromptOrder) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setDismissPromptOrder(null);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [dismissPromptOrder]);
 
   async function updateStatus(orderId, newStatus, extra = {}) {
     try {
@@ -81,44 +136,53 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderId, status: newStatus, ...extra }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         setOrders((prev) =>
           prev.map((o) => (o._id === orderId ? { ...o, status: newStatus, ...extra } : o))
         );
-      } else {
-        alert(data.message || "Failed to advance ticket status.");
+        return true;
       }
+      toast.error(data?.message || data?.error || "Failed to advance ticket status.");
+      return false;
     } catch (err) {
       console.error("KDS update error:", err);
+      toast.error("Network error updating ticket status.");
+      return false;
     } finally {
       setUpdatingId(null);
     }
   }
 
   async function handleUpdateTimeout(newMinutes) {
+    const prevRestaurant = restaurantObj;
+    const nextOrderingSettings = {
+      ...prevRestaurant?.orderingSettings,
+      uncollectedTimeoutMinutes: newMinutes,
+    };
+    setRestaurantObj((prev) => ({
+      ...prev,
+      orderingSettings: nextOrderingSettings,
+    }));
     try {
-      setRestaurantObj((prev) => ({
-        ...prev,
-        orderingSettings: {
-          ...prev?.orderingSettings,
-          uncollectedTimeoutMinutes: newMinutes,
-        },
-      }));
-      await fetch("/api/restaurant/settings", {
+      const res = await fetch("/api/restaurant/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          orderingSettings: {
-            ...restaurantObj?.orderingSettings,
-            uncollectedTimeoutMinutes: newMinutes,
-          },
+          orderingSettings: nextOrderingSettings,
         }),
       });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || data?.error || "Failed to update timeout setting.");
+      }
+      toast.success(`Timeout updated to ${newMinutes} mins`);
       // Refresh to apply newly configured cutoff
       loadOrders(true);
     } catch (err) {
       console.error("Failed to update timeout setting:", err);
+      setRestaurantObj(prevRestaurant);
+      toast.error(err?.message || "Failed to update timeout setting.");
     }
   }
 
@@ -156,7 +220,10 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
   // Identify stale orders exceeding the manager-configured timeout (pending, preparing, or ready)
   const staleOrders = useMemo(() => {
     return activeTickets.filter((order) => {
-      const elapsedMins = Math.floor((now - new Date(order.createdAt).getTime()) / 60000);
+      const createdMs = new Date(order.createdAt).getTime();
+      const elapsedMins = Number.isFinite(createdMs)
+        ? Math.max(0, Math.floor((now - createdMs) / 60000))
+        : 0;
       return elapsedMins >= timeoutMinutes;
     });
   }, [activeTickets, timeoutMinutes, now]);
@@ -174,8 +241,9 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "dismiss_stale_orders", timeoutMinutes }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        toast.success(`Dismissed ${staleOrders.length} stale ticket(s).`);
         loadOrders(true);
         return;
       }
@@ -183,19 +251,58 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
       // Fallback to per-order update below
     }
 
-    for (const ord of staleOrders) {
-      const isPendingOrd = ord.status === "pending" || ord.status === "confirmed";
-      await updateStatus(ord._id, "cancelled", {
-        cancellationReason: isPendingOrd
+    const results = await Promise.allSettled(
+      staleOrders.map(async (ord) => {
+        const isPendingOrd = ord.status === "pending" || ord.status === "confirmed";
+        const cancellationReason = isPendingOrd
           ? `Auto-dismissed: Order unresponded after >${timeoutMinutes}m response window`
-          : `Auto-dismissed: Undelivered order timed out after >${timeoutMinutes}m waiting window`,
-      });
+          : `Auto-dismissed: Undelivered order timed out after >${timeoutMinutes}m waiting window`;
+
+        const res = await fetch("/api/restaurant/orders", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderId: ord._id,
+            status: "cancelled",
+            cancellationReason,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) {
+          throw new Error(data?.message || data?.error || "Failed to dismiss order");
+        }
+        return { orderId: ord._id, cancellationReason };
+      })
+    );
+
+    const succeeded = results
+      .filter((r) => r.status === "fulfilled")
+      .map((r) => r.value);
+    const failedCount = results.length - succeeded.length;
+
+    if (succeeded.length > 0) {
+      const cancelledMap = new Map(succeeded.map((s) => [s.orderId, s.cancellationReason]));
+      setOrders((prev) =>
+        prev.map((o) =>
+          cancelledMap.has(o._id)
+            ? { ...o, status: "cancelled", cancellationReason: cancelledMap.get(o._id) }
+            : o
+        )
+      );
+      toast.success(`Dismissed ${succeeded.length} stale ticket(s).`);
     }
+    if (failedCount > 0) {
+      toast.error(`Failed to dismiss ${failedCount} stale ticket(s).`);
+    }
+    loadOrders(true);
   }
 
   const displayedOrders = useMemo(() => {
     if (viewTab === "all_kds") {
       return activeTickets;
+    }
+    if (viewTab === "out_for_delivery") {
+      return orders.filter((o) => o.status === "ready" || o.status === "out_for_delivery");
     }
     return orders.filter((o) => o.status === viewTab);
   }, [orders, activeTickets, viewTab]);
@@ -240,12 +347,12 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                 aria-label="Set uncollected order timeout"
                 className="bg-transparent font-bold text-stone-900 dark:text-white outline-none cursor-pointer text-xs"
               >
-                <option value={30} className="bg-stone-900 text-white">30 mins</option>
-                <option value={45} className="bg-stone-900 text-white">45 mins</option>
-                <option value={50} className="bg-stone-900 text-white">50 mins</option>
-                <option value={60} className="bg-stone-900 text-white">60 mins (Default)</option>
-                <option value={90} className="bg-stone-900 text-white">90 mins</option>
-                <option value={120} className="bg-stone-900 text-white">120 mins</option>
+                <option value={30} className="bg-white text-stone-900 dark:bg-stone-900 dark:text-white">30 mins</option>
+                <option value={45} className="bg-white text-stone-900 dark:bg-stone-900 dark:text-white">45 mins</option>
+                <option value={50} className="bg-white text-stone-900 dark:bg-stone-900 dark:text-white">50 mins</option>
+                <option value={60} className="bg-white text-stone-900 dark:bg-stone-900 dark:text-white">60 mins (Default)</option>
+                <option value={90} className="bg-white text-stone-900 dark:bg-stone-900 dark:text-white">90 mins</option>
+                <option value={120} className="bg-white text-stone-900 dark:bg-stone-900 dark:text-white">120 mins</option>
               </select>
             </div>
 
@@ -353,11 +460,53 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
         </div>
       </div>
 
+      {/* ── ERROR BANNER (when cached tickets are displayed) ────────── */}
+      {error && !loading && orders.length > 0 && (
+        <div
+          role="alert"
+          className="bg-red-500/10 border border-red-500/30 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-red-900 dark:text-red-200 shadow-xs"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle size={18} className="text-red-600 dark:text-red-400 shrink-0" />
+            <span className="text-xs sm:text-sm font-semibold truncate">{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadOrders(false)}
+            disabled={refreshing}
+            className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs transition cursor-pointer shrink-0 disabled:opacity-60"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* ── TICKETS GRID ────────────────────────────────────────────── */}
       {loading ? (
         <div className="py-20 text-center text-stone-500 dark:text-stone-400">
           <RefreshCw size={28} className="animate-spin mx-auto text-orange-500 mb-3" />
           <p className="text-sm font-medium">Loading live kitchen tickets...</p>
+        </div>
+      ) : error && orders.length === 0 ? (
+        <div
+          role="alert"
+          className="bg-white dark:bg-[#10141f] border border-red-500/30 rounded-3xl p-12 text-center"
+        >
+          <AlertCircle className="w-12 h-12 text-red-500 dark:text-red-400 mx-auto mb-3" />
+          <h3 className="text-base font-bold text-stone-900 dark:text-white">
+            Unable to load kitchen tickets
+          </h3>
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 max-w-sm mx-auto">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={() => loadOrders(false)}
+            className="mt-4 min-h-[44px] inline-flex items-center gap-2 bg-orange-500 hover:bg-orange-600 text-white font-bold px-5 py-2.5 rounded-xl text-xs shadow-xs transition active:scale-95 cursor-pointer"
+          >
+            <RefreshCw size={14} />
+            <span>Retry Sync</span>
+          </button>
         </div>
       ) : displayedOrders.length === 0 ? (
         <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-3xl p-12 text-center">
@@ -385,9 +534,10 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
             const hasDeliveryStaff = Boolean(deliveryStaff?.name);
 
             // Elapsed time
-            const diffMinutes = Math.floor(
-              (now - new Date(order.createdAt).getTime()) / 60000
-            );
+            const createdMs = new Date(order.createdAt).getTime();
+            const diffMinutes = Number.isFinite(createdMs)
+              ? Math.max(0, Math.floor((now - createdMs) / 60000))
+              : 0;
             const isStale = diffMinutes >= timeoutMinutes;
             const isUnresponded = isPending && isStale;
 
@@ -433,7 +583,7 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                           ? "Order is currently being cooked at the station"
                           : "Dishes are packed and ready for delivery driver pickup"
                       }
-                      position="top"
+                      placement="top"
                     >
                       <span
                         className={`text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full shrink-0 cursor-help ${
@@ -458,7 +608,7 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                             ? `Destination is ${order.deliveryDistanceKm}km away. Manager approved fulfillment.`
                             : `Destination (${order.deliveryDistanceKm}km) exceeds standard delivery radius. Manager review required before cooking.`
                         }
-                        position="top"
+                        placement="top"
                       >
                         <span
                           className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full flex items-center gap-1 cursor-help shrink-0 ${
@@ -474,10 +624,10 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                     )}
                   </div>
 
-                  <Tooltip content="Time elapsed since the customer placed this order" position="top">
+                  <Tooltip content="Time elapsed since the customer placed this order" placement="top">
                     <div className="flex items-center gap-1 text-xs font-bold shrink-0 whitespace-nowrap cursor-help">
                       <Timer size={12} className={diffMinutes > 20 ? "text-red-500 animate-pulse shrink-0" : "text-stone-400 shrink-0"} />
-                      <span className={diffMinutes > 20 ? "text-red-600 font-black" : "text-stone-600 dark:text-stone-400"}>
+                      <span className={diffMinutes > 20 ? "text-red-600 dark:text-red-400 font-black" : "text-stone-600 dark:text-stone-400"}>
                         {diffMinutes}m ago
                       </span>
                     </div>
@@ -583,7 +733,7 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                       fullWidth
                       className="w-full"
                       content="Accept ticket and begin preparing food on the cooking line"
-                      position="top"
+                      placement="top"
                     >
                       <button
                         type="button"
@@ -621,7 +771,7 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
-                        <Tooltip fullWidth className="w-full" content="Cancel this unresponded order and trigger customer refund" position="top">
+                        <Tooltip fullWidth className="w-full" content="Cancel this unresponded order and trigger customer refund" placement="top">
                           <button
                             type="button"
                             onClick={() => {
@@ -637,7 +787,7 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                           </button>
                         </Tooltip>
 
-                        <Tooltip fullWidth className="w-full" content="Override timeout and start cooking anyway" position="top">
+                        <Tooltip fullWidth className="w-full" content="Override timeout and start cooking anyway" placement="top">
                           <button
                             type="button"
                             onClick={() => handleStartCooking(order)}
@@ -657,11 +807,11 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                       fullWidth
                       className="w-full"
                       content="Mark dishes completed and ready for driver pickup or counter collection"
-                      position="top"
+                      placement="top"
                     >
                       <button
                         type="button"
-                        onClick={() => updateStatus(order._id, "out_for_delivery")}
+                        onClick={() => updateStatus(order._id, "ready")}
                         disabled={isUpdating}
                         className="w-full min-h-[48px] py-3 px-4 rounded-xl font-extrabold text-xs sm:text-sm text-white bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.99] transition-all duration-200 shadow-md shadow-emerald-600/20 hover:shadow-emerald-600/35 border border-emerald-400/30 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                       >
@@ -707,7 +857,7 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
-                        <Tooltip fullWidth className="w-full" content="Hand over food to driver or customer and complete ticket" position="top">
+                        <Tooltip fullWidth className="w-full" content="Hand over food to driver or customer and complete ticket" placement="top">
                           <button
                             type="button"
                             onClick={() => updateStatus(order._id, "delivered")}
@@ -719,7 +869,7 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
                           </button>
                         </Tooltip>
 
-                        <Tooltip fullWidth className="w-full" content="Dismiss uncollected or undelivered order from kitchen queue" position="top">
+                        <Tooltip fullWidth className="w-full" content="Dismiss uncollected or undelivered order from kitchen queue" placement="top">
                           <button
                             type="button"
                             onClick={() => {
@@ -750,8 +900,17 @@ export default function KitchenWorkspace({ restaurantName = "" }) {
 
       {/* ── DISMISS / UNDELIVERED CONFIRMATION DIALOG ───────────────── */}
       {dismissPromptOrder && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#10141f] border border-stone-200 dark:border-white/10 rounded-2xl p-5 sm:p-6 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDismissPromptOrder(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Dismiss order confirmation"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#10141f] border border-stone-200 dark:border-white/10 rounded-2xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-4 animate-in fade-in zoom-in-95"
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center shrink-0">

@@ -1,7 +1,7 @@
 import WorkspaceClient from "./WorkspaceClient";
 
 export const metadata = {
-  title: "Admin Workspace & Tools — पेट Protocols Partner Hub",
+  title: "Operations Hub",
   description: "Operational tools, Live Orders KDS, Menu Management, and Kitchen Diagnostics for restaurant partners.",
 };
 

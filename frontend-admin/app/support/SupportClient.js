@@ -18,6 +18,20 @@ export default function SupportClient() {
 
   const restaurantName = session?.user?.restaurantName || "";
 
+  if (status === "loading") {
+    return (
+      <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto font-jakarta">
+        <div className="py-24 text-center text-sm text-stone-500 dark:text-stone-400">
+          Loading support workspace...
+        </div>
+      </div>
+    );
+  }
+
+  if (status !== "authenticated") {
+    return null;
+  }
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto font-jakarta">
       <FeatureGuard featureKey="support" featureName="Live Customer Support">

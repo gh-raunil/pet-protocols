@@ -1,7 +1,7 @@
 import RestaurantHomeClient from "./RestaurantHomeClient";
 
 export const metadata = {
-  title: "Restaurant Partner & Admin Hub — पेट Protocols",
+  title: "Restaurant Partner & Admin Hub",
   description: "Official restaurant partner portal, kitchen management, and Superadmin announcements.",
 };
 

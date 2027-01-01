@@ -1,13 +1,13 @@
 "use client";
 
-import { Truck, MapPin } from "lucide-react";
+import { Truck } from "lucide-react";
 import RestaurantLocationPicker from "./RestaurantLocationPicker";
 
 export default function DeliverySection({ form, onChange, onSave, saving }) {
   const delivery = form.deliverySettings || {
     deliveryEnabled: true,
     pickupEnabled: true,
-    deliveryRadiusKm: 5,
+    deliveryRadiusKm: 10,
   };
 
   const chargeSettings = form.chargeSettings || {
@@ -59,7 +59,7 @@ export default function DeliverySection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateDelivery("deliveryEnabled", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 dark:peer-focus-visible:ring-offset-[#10141f] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -107,7 +107,7 @@ export default function DeliverySection({ form, onChange, onSave, saving }) {
                 <div className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">Maximum distance from your restaurant</div>
               </div>
               <span className="text-sm font-bold text-orange-600 dark:text-orange-400">
-                {delivery.deliveryRadiusKm ?? 5} km
+                {delivery.deliveryRadiusKm ?? 10} km
               </span>
             </div>
 
@@ -116,11 +116,11 @@ export default function DeliverySection({ form, onChange, onSave, saving }) {
               min="1"
               max="30"
               step="1"
-              value={delivery.deliveryRadiusKm ?? 5}
-              onChange={(e) => updateDelivery("deliveryRadiusKm", parseInt(e.target.value) || 5)}
+              value={delivery.deliveryRadiusKm ?? 10}
+              onChange={(e) => updateDelivery("deliveryRadiusKm", parseInt(e.target.value, 10) || 10)}
               className="w-full accent-orange-500 cursor-pointer h-2 bg-zinc-200 dark:bg-zinc-700 rounded-lg"
             />
-            <div className="flex justify-between text-[10px] text-zinc-400">
+            <div className="flex justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
               <span>1 km (neighborhood)</span>
               <span>15 km</span>
               <span>30 km (wide city)</span>
@@ -132,7 +132,7 @@ export default function DeliverySection({ form, onChange, onSave, saving }) {
             address={form.address || {}}
             onChangeAddress={(updatedAddress) => onChange("address", updatedAddress)}
             restaurantName={form.name || "Your Restaurant"}
-            radiusKm={delivery.deliveryRadiusKm ?? 5}
+            radiusKm={delivery.deliveryRadiusKm ?? 10}
           />
         </div>
       </section>

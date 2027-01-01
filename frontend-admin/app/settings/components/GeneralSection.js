@@ -2,16 +2,11 @@
 
 import { useState } from "react";
 import { toast } from "react-hot-toast";
-import { Building2, Upload, AlertCircle, Phone, MessageSquare, Mail, MapPin, FileText, Globe } from "lucide-react";
+import { Building2, Upload, Phone, MessageSquare, Mail, MapPin, FileText, Globe } from "lucide-react";
 import RestaurantLocationPicker from "./RestaurantLocationPicker";
 
 export default function GeneralSection({ form, onChange, onSave, saving }) {
   const [logoUploading, setLogoUploading] = useState(false);
-  const [errorMsg, setRawErrorMsg] = useState("");
-  const setErrorMsg = (msg) => {
-    setRawErrorMsg(msg);
-    if (msg) toast.error(msg);
-  };
 
   const address = form.address || {
     street: "",
@@ -24,40 +19,41 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
     onChange("address", { ...address, [field]: val });
   }
 
-  // Handle Logo Upload (converts to base64 / sends to endpoint)
+  // Handle Logo Upload (multipart FormData upload)
   async function handleFileUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = "";
 
     if (file.size > 5 * 1024 * 1024) {
-      setErrorMsg("Image size exceeds 5MB limit. Please choose a smaller photo.");
+      toast.error("Image size exceeds 5MB limit. Please choose a smaller photo.");
       return;
     }
 
     try {
       setLogoUploading(true);
-      setErrorMsg("");
 
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64Data = reader.result;
-        onChange("image", base64Data);
+      // Backend expects multipart FormData with field name `image` and returns `{ success, imageUrl }`
+      const formData = new FormData();
+      formData.append("image", file);
 
-        // Upload to Cloudinary or server storage
-        const res = await fetch("/api/restaurant/upload", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ file: base64Data, type: "logo" }),
-        });
-        const data = await res.json();
-        if (data.success && data.url) {
-          onChange("image", data.url);
-        }
-      };
-      reader.readAsDataURL(file);
+      const res = await fetch("/api/restaurant/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      const contentType = res.headers.get("content-type") || "";
+      const data = contentType.includes("application/json") ? await res.json() : null;
+
+      if (!res.ok || !data?.success || !data?.imageUrl) {
+        toast.error(data?.message || "Failed to upload image. Please try again.");
+        return;
+      }
+
+      onChange("image", data.imageUrl);
     } catch (err) {
       console.error(err);
-      setErrorMsg("Failed to upload image. Please try again.");
+      toast.error("Failed to upload image. Please try again.");
     } finally {
       setLogoUploading(false);
     }
@@ -89,12 +85,17 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
 
         {/* Restaurant Name */}
         <div>
-          <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+          <label
+            htmlFor="restaurant-name"
+            className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5"
+          >
             Restaurant Name <span className="text-orange-500">*</span>
           </label>
           <input
+            id="restaurant-name"
             type="text"
             required
+            aria-required="true"
             value={form.name || ""}
             onChange={(e) => onChange("name", e.target.value)}
             placeholder="e.g. पेट Protocols Bistro"
@@ -104,22 +105,26 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
 
         {/* Restaurant Logo */}
         <div>
-          <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-2">
+          <span className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-2">
             Restaurant Logo
-          </label>
-          <div className="flex items-center gap-4 p-4 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700/60">
+          </span>
+          <div className="flex flex-wrap items-center gap-4 p-4 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700/60">
             <div className="w-16 h-16 rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 flex items-center justify-center shrink-0">
               {form.image ? (
-                <img src={form.image} alt="Logo" className="w-full h-full object-cover" />
+                <img src={form.image} alt="Restaurant logo" className="w-full h-full object-cover" />
               ) : (
-                <Building2 className="w-7 h-7 text-zinc-400" />
+                <Building2 className="w-7 h-7 text-zinc-500 dark:text-zinc-400" />
               )}
             </div>
-            <div className="space-y-1.5">
-              <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-600 text-zinc-800 dark:text-zinc-200 text-xs font-medium shadow-xs transition-colors">
+            <div className="space-y-1.5 min-w-0">
+              <label
+                htmlFor="restaurant-logo-upload"
+                className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-600 text-zinc-800 dark:text-zinc-200 text-xs font-medium shadow-xs transition-colors"
+              >
                 <Upload className="w-3.5 h-3.5 text-orange-500" />
                 <span>{logoUploading ? "Uploading..." : "Upload Logo"}</span>
                 <input
+                  id="restaurant-logo-upload"
                   type="file"
                   accept="image/*"
                   onChange={handleFileUpload}
@@ -135,11 +140,15 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
         {/* Phone Number & WhatsApp Number */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5">
+            <label
+              htmlFor="restaurant-phone"
+              className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5"
+            >
               <Phone className="w-3.5 h-3.5 text-orange-500" />
               <span>Phone Number</span>
             </label>
             <input
+              id="restaurant-phone"
               type="tel"
               value={form.phone || ""}
               onChange={(e) => onChange("phone", e.target.value)}
@@ -150,12 +159,16 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5">
+            <label
+              htmlFor="restaurant-whatsapp"
+              className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5"
+            >
               <MessageSquare className="w-3.5 h-3.5 text-emerald-500" />
               <span>WhatsApp Number</span>
-              <span className="text-[10px] text-zinc-400 font-normal">(Optional)</span>
+              <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-normal">(Optional)</span>
             </label>
             <input
+              id="restaurant-whatsapp"
               type="tel"
               value={form.whatsappNumber || ""}
               onChange={(e) => onChange("whatsappNumber", e.target.value)}
@@ -168,11 +181,15 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
 
         {/* Email */}
         <div>
-          <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5">
+          <label
+            htmlFor="restaurant-email"
+            className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center gap-1.5"
+          >
             <Mail className="w-3.5 h-3.5 text-blue-500" />
             <span>Email</span>
           </label>
           <input
+            id="restaurant-email"
             type="email"
             value={form.email || ""}
             onChange={(e) => onChange("email", e.target.value)}
@@ -183,11 +200,15 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
 
         {/* Address */}
         <div className="space-y-3">
-          <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
+          <label
+            htmlFor="restaurant-address-street"
+            className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5"
+          >
             <MapPin className="w-3.5 h-3.5 text-red-500" />
             <span>Address</span>
           </label>
           <input
+            id="restaurant-address-street"
             type="text"
             value={address.street || ""}
             onChange={(e) => updateAddress("street", e.target.value)}
@@ -197,6 +218,7 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <input
               type="text"
+              aria-label="City"
               value={address.city || ""}
               onChange={(e) => updateAddress("city", e.target.value)}
               placeholder="City"
@@ -204,6 +226,7 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
             />
             <input
               type="text"
+              aria-label="State"
               value={address.state || ""}
               onChange={(e) => updateAddress("state", e.target.value)}
               placeholder="State"
@@ -211,6 +234,7 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
             />
             <input
               type="text"
+              aria-label="Pincode"
               value={address.pincode || ""}
               onChange={(e) => updateAddress("pincode", e.target.value)}
               placeholder="Pincode"
@@ -228,14 +252,18 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
 
         {/* Short Description */}
         <div>
-          <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center justify-between">
+          <label
+            htmlFor="restaurant-short-description"
+            className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center justify-between"
+          >
             <span className="flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-zinc-400" />
+              <FileText className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
               <span>Short Description</span>
             </span>
-            <span className="text-[10px] text-zinc-400 font-normal">Optional</span>
+            <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-normal">Optional</span>
           </label>
           <input
+            id="restaurant-short-description"
             type="text"
             value={form.shortDescription || form.description || ""}
             onChange={(e) => {
@@ -250,14 +278,18 @@ export default function GeneralSection({ form, onChange, onSave, saving }) {
 
         {/* Operating Time Zone */}
         <div>
-          <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center justify-between">
+          <label
+            htmlFor="restaurant-timezone"
+            className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center justify-between"
+          >
             <span className="flex items-center gap-1.5">
-              <Globe className="w-3.5 h-3.5 text-zinc-400" />
+              <Globe className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
               <span>Operating Time Zone</span>
             </span>
-            <span className="text-[10px] text-zinc-400 font-normal">Default: Asia/Kolkata (IST 🇮🇳)</span>
+            <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-normal">Default: Asia/Kolkata (IST 🇮🇳)</span>
           </label>
           <select
+            id="restaurant-timezone"
             value={form.regionalSettings?.timezone || "Asia/Kolkata"}
             onChange={(e) =>
               onChange("regionalSettings", {

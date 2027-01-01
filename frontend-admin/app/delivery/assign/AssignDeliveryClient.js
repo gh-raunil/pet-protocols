@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
@@ -12,39 +12,31 @@ import {
   Phone,
   PhoneCall,
   MapPin,
-  Clock,
-  ShieldCheck,
   AlertCircle,
-  AlertTriangle,
   RefreshCw,
   Search,
   CheckCircle2,
   Send,
   User,
-  KeyRound,
   X,
-  ExternalLink,
-  ChevronRight,
   Sparkles,
   Info,
-  DollarSign,
   Package,
 } from "lucide-react";
 import FeatureGuard from "@/components/auth/FeatureGuard";
-import Tooltip from "@/components/ui/Tooltip";
+
+async function parseJsonSafe(res) {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
 
 export default function AssignDeliveryClient() {
   const { data: session, status } = useSession();
   const router = useRouter();
 
-  const userRole = session?.user?.role;
-  const staffRoles = Array.isArray(session?.user?.staffRoles) ? session.user.staffRoles : [];
-  const isLeadAdmin =
-    userRole === "restaurant_admin" ||
-    userRole === "admin" ||
-    userRole === "lead_admin" ||
-    userRole === "superadmin";
-  const isManager = isLeadAdmin || staffRoles.includes("Manager");
   const currentManagerName = session?.user?.name || "Manager";
 
   useEffect(() => {
@@ -62,7 +54,7 @@ export default function AssignDeliveryClient() {
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterTab, setFilterTab] = useState("all"); // 'all' | 'unassigned' | 'assigned' | 'self_delivery' | 'ready' | 'in_transit'
+  const [filterTab, setFilterTab] = useState("all"); // 'all' | 'unassigned' | 'self_delivery' | 'ready' | 'in_transit'
 
   // Modals state
   const [assignModalOrder, setAssignModalOrder] = useState(null);
@@ -83,48 +75,102 @@ export default function AssignDeliveryClient() {
     if (msg) toast.error(msg);
   };
 
+  const isFetchingRef = useRef(false);
+  const abortControllerRef = useRef(null);
+
+  // Close open modals on Escape key
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key !== "Escape") return;
+      if (completeHandoverModalOrder && !handoverSubmitting) {
+        setCompleteHandoverModalOrder(null);
+      } else if (selfDeliveryModalOrder && !selfDeliverySubmitting) {
+        setSelfDeliveryModalOrder(null);
+      } else if (assignModalOrder && !assignSubmitting) {
+        setAssignModalOrder(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    completeHandoverModalOrder,
+    handoverSubmitting,
+    selfDeliveryModalOrder,
+    selfDeliverySubmitting,
+    assignModalOrder,
+    assignSubmitting,
+  ]);
+
   // Load Data
   const loadData = useCallback(async (isSilent = false) => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       if (!isSilent) setLoading(true);
       else setRefreshing(true);
       setError("");
 
       const [ordersRes, staffRes] = await Promise.all([
-        fetch("/api/restaurant/orders"),
-        fetch("/api/restaurant/delivery-staff"),
+        fetch("/api/restaurant/orders", { signal: controller.signal }),
+        fetch("/api/restaurant/delivery-staff", { signal: controller.signal }),
       ]);
 
-      const ordersData = await ordersRes.json();
-      const staffData = await staffRes.json();
+      const [ordersData, staffData] = await Promise.all([
+        parseJsonSafe(ordersRes),
+        parseJsonSafe(staffRes),
+      ]);
 
-      if (ordersData.success && Array.isArray(ordersData.orders)) {
+      const errors = [];
+
+      if (ordersRes.ok && ordersData?.success && Array.isArray(ordersData.orders)) {
         // Filter strictly to delivery orders (pickups do not need delivery assignment)
         const deliveryOrders = ordersData.orders.filter(
           (o) => o.orderType !== "pickup" && o.status !== "cancelled"
         );
         setOrders(deliveryOrders);
       } else {
-        setError(ordersData.message || "Failed to load restaurant orders.");
+        errors.push(ordersData?.message || "Failed to load restaurant orders.");
       }
 
-      if (staffData.success && Array.isArray(staffData.deliveryStaff)) {
+      if (staffRes.ok && staffData?.success && Array.isArray(staffData.deliveryStaff)) {
         setDeliveryStaff(staffData.deliveryStaff);
+      } else {
+        errors.push(staffData?.message || "Failed to load delivery staff.");
+      }
+
+      if (errors.length > 0) {
+        setError(errors.join(" "));
       }
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error("[AssignDeliveryClient Load Error]", err);
       setError("Network error fetching delivery assignment data.");
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      isFetchingRef.current = false;
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
+    if (status !== "authenticated") return;
     loadData();
-    const interval = setInterval(() => loadData(true), 20000);
-    return () => clearInterval(interval);
-  }, [loadData]);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      loadData(true);
+    }, 20000);
+    return () => {
+      clearInterval(interval);
+      abortControllerRef.current?.abort();
+    };
+  }, [status, loadData]);
 
   // Filtered orders awaiting assignment or active in delivery
   const filteredOrders = useMemo(() => {
@@ -134,7 +180,6 @@ export default function AssignDeliveryClient() {
       const hasDriver = Boolean(o.assignedDeliveryStaff?.id);
 
       if (filterTab === "unassigned" && hasDriver) return false;
-      if (filterTab === "assigned" && (!hasDriver || isSelf)) return false;
       if (filterTab === "self_delivery" && !isSelf) return false;
       if (filterTab === "ready" && o.status !== "ready") return false;
       if (filterTab === "in_transit" && o.status !== "out_for_delivery") return false;
@@ -193,8 +238,8 @@ export default function AssignDeliveryClient() {
         }),
       });
 
-      const data = await res.json();
-      if (data.success && data.order) {
+      const data = await parseJsonSafe(res);
+      if (res.ok && data?.success && data.order) {
         toast.success(
           `Order #${data.order.orderId || data.order._id.slice(-6).toUpperCase()} assigned to ${selectedStaffForAssign.name}!`,
           { icon: "🛵" }
@@ -202,9 +247,8 @@ export default function AssignDeliveryClient() {
         setOrders((prev) => prev.map((o) => (o._id === data.order._id ? data.order : o)));
         setAssignModalOrder(null);
         setSelectedStaffForAssign(null);
-        loadData(true);
       } else {
-        toast.error(data.message || "Failed to assign delivery person.");
+        toast.error(data?.message || "Failed to assign delivery person.");
       }
     } catch (err) {
       toast.error("Network error submitting assignment.");
@@ -227,17 +271,16 @@ export default function AssignDeliveryClient() {
         }),
       });
 
-      const data = await res.json();
-      if (data.success && data.order) {
+      const data = await parseJsonSafe(res);
+      if (res.ok && data?.success && data.order) {
         toast.success(
           `Self-delivery confirmed! You are assigned to deliver Order #${data.order.orderId || data.order._id.slice(-6).toUpperCase()}.`,
           { icon: "🚗" }
         );
         setOrders((prev) => prev.map((o) => (o._id === data.order._id ? data.order : o)));
         setSelfDeliveryModalOrder(null);
-        loadData(true);
       } else {
-        toast.error(data.message || "Failed to set manager self-delivery.");
+        toast.error(data?.message || "Failed to set manager self-delivery.");
       }
     } catch (err) {
       toast.error("Network error submitting self-delivery.");
@@ -270,13 +313,12 @@ export default function AssignDeliveryClient() {
         }),
       });
 
-      const data = await res.json();
-      if (data.success && data.order) {
+      const data = await parseJsonSafe(res);
+      if (res.ok && data?.success && data.order) {
         toast.success("Order dispatched out for delivery! Handover OTP is now active.", { icon: "🚀" });
         setOrders((prev) => prev.map((o) => (o._id === data.order._id ? data.order : o)));
-        loadData(true);
       } else {
-        toast.error(data.message || "Failed to dispatch order.");
+        toast.error(data?.message || "Failed to dispatch order.");
       }
     } catch (err) {
       toast.error("Network error dispatching order.");
@@ -308,15 +350,14 @@ export default function AssignDeliveryClient() {
         }),
       });
 
-      const data = await res.json();
-      if (data.success && data.order) {
+      const data = await parseJsonSafe(res);
+      if (res.ok && data?.success && data.order) {
         toast.success("Delivery completed successfully! Handover OTP verified.", { icon: "🎉" });
         setOrders((prev) => prev.map((o) => (o._id === data.order._id ? data.order : o)));
         setCompleteHandoverModalOrder(null);
         setHandoverOtpInput("");
-        loadData(true);
       } else {
-        setHandoverError(data.message || "Failed to verify handover OTP.");
+        setHandoverError(data?.message || "Failed to verify handover OTP.");
       }
     } catch (err) {
       setHandoverError("Network error verifying handover OTP.");
@@ -347,7 +388,7 @@ export default function AssignDeliveryClient() {
               </div>
               <div>
                 <h1 className="text-2xl font-black text-stone-900 dark:text-white tracking-tight flex items-center gap-2">
-                  <span>Assign Delivery Boy</span>
+                  <span>Assign Delivery Partner</span>
                   <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 font-bold uppercase tracking-wider">
                     Manager Control
                   </span>
@@ -370,6 +411,26 @@ export default function AssignDeliveryClient() {
             </button>
           </div>
         </div>
+
+        {/* Error Banner */}
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start sm:items-center justify-between gap-3 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+          >
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm font-medium">
+              <AlertCircle size={18} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadData(true)}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shrink-0 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Operational Metrics Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
@@ -554,7 +615,7 @@ export default function AssignDeliveryClient() {
 
                             {/* Assignment Status Pill */}
                             {!isAssigned ? (
-                              <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-amber-500 text-white animate-bounce">
+                              <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-amber-600 text-white">
                                 Needs Driver
                               </span>
                             ) : isSelfDelivery ? (
@@ -764,7 +825,7 @@ export default function AssignDeliveryClient() {
                                 className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 flex items-center gap-1 group"
                                 title="Click to call staff"
                               >
-                                <PhoneCall size={12} className="group-hover:animate-bounce" />
+                                <PhoneCall size={12} />
                                 <span>{staff.phone}</span>
                               </a>
                             ) : (
@@ -797,13 +858,27 @@ export default function AssignDeliveryClient() {
 
         {/* MODAL 1: Assign Delivery Person Modal */}
         {assignModalOrder && (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-stone-900 w-full max-w-lg rounded-3xl border border-stone-200 dark:border-white/10 p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => {
+              if (!assignSubmitting) setAssignModalOrder(null);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="assign-delivery-modal-title"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-stone-900 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border border-stone-200 dark:border-white/10 p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150"
+            >
               <div className="flex items-center justify-between pb-3 border-b border-stone-200 dark:border-white/10">
                 <div>
-                  <h3 className="text-base font-black text-stone-900 dark:text-white flex items-center gap-2">
+                  <h3
+                    id="assign-delivery-modal-title"
+                    className="text-base font-black text-stone-900 dark:text-white flex items-center gap-2"
+                  >
                     <Bike size={18} className="text-amber-500" />
-                    <span>Assign Delivery Person</span>
+                    <span>Assign Delivery Partner</span>
                   </h3>
                   <p className="text-xs text-stone-500 dark:text-stone-400">
                     Order #{assignModalOrder.orderId || assignModalOrder._id.slice(-6).toUpperCase()}
@@ -833,7 +908,7 @@ export default function AssignDeliveryClient() {
               {/* Driver Selection List */}
               <div className="space-y-2">
                 <label className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  Select Delivery Boy
+                  Select Delivery Partner
                 </label>
                 <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
                   {deliveryStaff.map((staff) => {
@@ -939,10 +1014,24 @@ export default function AssignDeliveryClient() {
 
         {/* MODAL 2: "Deliver This Order Myself" Confirmation Modal (Rule C) */}
         {selfDeliveryModalOrder && (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-stone-900 w-full max-w-md rounded-3xl border border-stone-200 dark:border-white/10 p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => {
+              if (!selfDeliverySubmitting) setSelfDeliveryModalOrder(null);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="self-delivery-modal-title"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-stone-900 w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-stone-200 dark:border-white/10 p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150"
+            >
               <div className="flex items-center justify-between pb-3 border-b border-stone-200 dark:border-white/10">
-                <h3 className="text-base font-black text-stone-900 dark:text-white flex items-center gap-2">
+                <h3
+                  id="self-delivery-modal-title"
+                  className="text-base font-black text-stone-900 dark:text-white flex items-center gap-2"
+                >
                   <Sparkles size={18} className="text-purple-500" />
                   <span>Deliver This Order Myself</span>
                 </h3>
@@ -1004,10 +1093,24 @@ export default function AssignDeliveryClient() {
 
         {/* MODAL 4: Manager OTP Verification & Delivery Completion Modal */}
         {completeHandoverModalOrder && (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-stone-900 w-full max-w-md rounded-3xl border border-stone-200 dark:border-white/10 p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => {
+              if (!handoverSubmitting) setCompleteHandoverModalOrder(null);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="handover-otp-modal-title"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-stone-900 w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-stone-200 dark:border-white/10 p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150"
+            >
               <div className="flex items-center justify-between pb-3 border-b border-stone-200 dark:border-white/10">
-                <h3 className="text-base font-black text-stone-900 dark:text-white flex items-center gap-2">
+                <h3
+                  id="handover-otp-modal-title"
+                  className="text-base font-black text-stone-900 dark:text-white flex items-center gap-2"
+                >
                   <CheckCircle2 size={18} className="text-emerald-500" />
                   <span>Verify OTP & Complete Delivery</span>
                 </h3>
@@ -1029,6 +1132,16 @@ export default function AssignDeliveryClient() {
 
 
 
+              {handoverError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs font-medium text-rose-700 dark:text-rose-300"
+                >
+                  <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                  <span>{handoverError}</span>
+                </div>
+              )}
+
               <form onSubmit={handleVerifyOtpSubmit} className="space-y-4">
                 <div>
                   <label className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
@@ -1036,11 +1149,16 @@ export default function AssignDeliveryClient() {
                   </label>
                   <input
                     type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={4}
                     autoFocus
                     placeholder="0000"
                     value={handoverOtpInput}
-                    onChange={(e) => setHandoverOtpInput(e.target.value.replace(/\D/g, ""))}
+                    onChange={(e) => {
+                      setHandoverOtpInput(e.target.value.replace(/\D/g, ""));
+                      if (handoverError) setRawHandoverError("");
+                    }}
                     className="w-full text-center text-3xl font-mono font-black tracking-widest py-3 bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-2xl text-stone-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>

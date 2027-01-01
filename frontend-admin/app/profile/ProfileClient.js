@@ -6,28 +6,17 @@ import { performLogout } from "@/lib/logoutHelper";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  Store,
-  UserCheck,
-  UtensilsCrossed,
-  ShieldCheck,
-  Clock,
   CheckCircle2,
   Users,
-  Printer,
-  Bell,
   LogOut,
   ArrowRight,
-  TrendingUp,
   Edit3,
   X,
   Save,
   Phone,
   Volume2,
-  Mail,
-  Building,
   Camera,
   Upload,
-  Sparkles,
   Trash2,
   List,
   ShoppingBag,
@@ -40,23 +29,50 @@ export default function RestaurantAdminProfileClient() {
   const { data: session, status, update } = useSession();
   const router = useRouter();
   const fileInputRef = useRef(null);
+  const toastTimeoutRef = useRef(null);
 
   const [onDuty, setOnDuty] = useState(true);
   const [activeTab, setActiveTab] = useState("roster");
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState("Profile settings updated successfully!");
+  const [toastType, setToastType] = useState("success");
   const [selectedChime, setSelectedChime] = useState("bell");
   const [saving, setSaving] = useState(false);
 
   // Profile data
   const [profileData, setProfileData] = useState({
     name: "",
-    phone: "+91 98765 43210",
+    phone: "",
     roleTitle: "Branch Operations Lead",
     image: "",
     soundAlerts: true,
   });
+  const profileDataRef = useRef(profileData);
+  useEffect(() => {
+    profileDataRef.current = profileData;
+  }, [profileData]);
+
+  const showToastNotification = (type, message) => {
+    if (toastTimeoutRef.current) {
+      clearTimeout(toastTimeoutRef.current);
+    }
+    setToastType(type);
+    setToastMessage(message);
+    setShowToast(true);
+    toastTimeoutRef.current = setTimeout(() => {
+      setShowToast(false);
+      toastTimeoutRef.current = null;
+    }, 3000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) {
+        clearTimeout(toastTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const [stats, setStats] = useState({
     totalProducts: 0,
@@ -74,10 +90,24 @@ export default function RestaurantAdminProfileClient() {
 
   useEffect(() => {
     setSelectedChime(getSavedChime());
+    if (typeof window !== "undefined") {
+      try {
+        const savedAlerts = localStorage.getItem("pet_kitchen_sound_alerts");
+        if (savedAlerts !== null) {
+          setProfileData((prev) => ({ ...prev, soundAlerts: savedAlerts === "true" }));
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    }
   }, []);
 
   // Fetch persisted profile from backend
   useEffect(() => {
+    if (!session?.user) return;
+    const controller = new AbortController();
+    let isMounted = true;
+
     async function loadBackendProfile() {
       const isStaffUser = session?.user?.role === "staff";
       const storageKey = isStaffUser
@@ -85,10 +115,13 @@ export default function RestaurantAdminProfileClient() {
         : "pet_protocols_manager_profile";
 
       try {
-        const res = await fetch("/api/restaurant/profile");
+        const res = await fetch("/api/restaurant/profile", { signal: controller.signal });
+        if (!isMounted || controller.signal.aborted) return;
         if (res.ok) {
-          const data = await res.json();
-          if (data.success && data.user) {
+          const ct = res.headers.get("content-type") || "";
+          const data = ct.includes("application/json") ? await res.json() : null;
+          if (!isMounted || controller.signal.aborted) return;
+          if (data?.success && data.user) {
             setProfileData((prev) => ({
               ...prev,
               name: data.user.name || prev.name || session?.user?.name || (isStaffUser ? "Staff Member" : "Kitchen Admin"),
@@ -100,11 +133,18 @@ export default function RestaurantAdminProfileClient() {
           }
         }
       } catch (err) {
+        if (err?.name === "AbortError" || !isMounted) return;
         // fallback to session/local storage
       }
 
+      if (!isMounted || controller.signal.aborted) return;
       if (session?.user) {
-        const stored = localStorage.getItem(storageKey);
+        let stored = null;
+        try {
+          stored = localStorage.getItem(storageKey);
+        } catch {
+          stored = null;
+        }
         if (stored) {
           try {
             const parsed = JSON.parse(stored);
@@ -121,26 +161,40 @@ export default function RestaurantAdminProfileClient() {
       }
     }
 
-    if (session?.user) {
-      loadBackendProfile();
-    }
+    loadBackendProfile();
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
   }, [session]);
 
   // Fetch restaurant stats
   useEffect(() => {
     if (!session) return;
+    const controller = new AbortController();
+    let isMounted = true;
+
     async function fetchStats() {
       try {
-        const res = await fetch("/api/restaurant/stats");
+        const res = await fetch("/api/restaurant/stats", { signal: controller.signal });
+        if (!isMounted || controller.signal.aborted || !res.ok) return;
+        const ct = res.headers.get("content-type") || "";
+        if (!ct.includes("application/json")) return;
         const data = await res.json();
-        if (data.success && data.stats) {
+        if (!isMounted || controller.signal.aborted) return;
+        if (data?.success && data.stats) {
           setStats(data.stats);
         }
       } catch (err) {
+        if (err?.name === "AbortError" || !isMounted) return;
         console.error("Failed to load restaurant stats", err);
       }
     }
     fetchStats();
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
   }, [session]);
 
   function handleChimeChange(chimeId) {
@@ -151,39 +205,51 @@ export default function RestaurantAdminProfileClient() {
 
   function handleImageUpload(e) {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
     if (file.size > 2 * 1024 * 1024) {
-      alert("Image size should be less than 2MB.");
+      showToastNotification("error", "Image size should be less than 2MB.");
       return;
     }
 
     const reader = new FileReader();
     reader.onloadend = async () => {
       const base64 = reader.result;
+      const latestProfile = profileDataRef.current;
+      const previousImage = latestProfile.image;
       setProfileData((prev) => ({ ...prev, image: base64 }));
 
-      // Immediately persist to backend & localStorage
       try {
-        await fetch("/api/restaurant/profile", {
+        const res = await fetch("/api/restaurant/profile", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            name: profileData.name || session?.user?.name,
-            phone: profileData.phone,
-            roleTitle: profileData.roleTitle,
+            name: latestProfile.name || session?.user?.name,
+            phone: latestProfile.phone,
+            roleTitle: latestProfile.roleTitle,
             image: base64,
           }),
         });
+
+        const ct = res.headers.get("content-type") || "";
+        const data = ct.includes("application/json") ? await res.json() : null;
+        if (!res.ok || data?.success === false) {
+          throw new Error(data?.message || "Failed to update profile photo.");
+        }
 
         const isStaffUser = session?.user?.role === "staff";
         const storageKey = isStaffUser
           ? `pet_protocols_staff_profile_${session?.user?.id || session?.user?.email || "staff"}`
           : "pet_protocols_manager_profile";
 
-        const currentLocal = JSON.parse(localStorage.getItem(storageKey) || "{}");
-        const updated = { ...currentLocal, ...profileData, image: base64, email: session?.user?.email };
-        localStorage.setItem(storageKey, JSON.stringify(updated));
+        try {
+          const currentLocal = JSON.parse(localStorage.getItem(storageKey) || "{}");
+          const updated = { ...currentLocal, ...profileDataRef.current, image: base64, email: session?.user?.email };
+          localStorage.setItem(storageKey, JSON.stringify(updated));
+        } catch {
+          // Ignore storage quota errors
+        }
 
         if (typeof window !== "undefined") {
           window.dispatchEvent(
@@ -198,32 +264,42 @@ export default function RestaurantAdminProfileClient() {
           );
         }
 
-        setToastMessage("Profile photo updated successfully!");
-        setShowToast(true);
-        setTimeout(() => setShowToast(false), 3000);
+        showToastNotification("success", "Profile photo updated successfully!");
       } catch (err) {
         console.error("Failed to auto-save profile photo:", err);
+        setProfileData((prev) => ({ ...prev, image: previousImage }));
+        showToastNotification("error", err?.message || "Failed to update profile photo.");
       }
     };
     reader.readAsDataURL(file);
   }
 
   async function handleRemoveImage() {
+    const previousImage = profileDataRef.current.image;
     setProfileData((prev) => ({ ...prev, image: "" }));
 
     try {
-      await fetch("/api/restaurant/profile", {
+      const res = await fetch("/api/restaurant/profile", {
         method: "DELETE",
       });
+      const ct = res.headers.get("content-type") || "";
+      const data = ct.includes("application/json") ? await res.json() : null;
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || "Failed to remove profile photo.");
+      }
 
       const isStaffUser = session?.user?.role === "staff";
       const storageKey = isStaffUser
         ? `pet_protocols_staff_profile_${session?.user?.id || session?.user?.email || "staff"}`
         : "pet_protocols_manager_profile";
 
-      const currentLocal = JSON.parse(localStorage.getItem(storageKey) || "{}");
-      const updated = { ...currentLocal, ...profileData, image: "", email: session?.user?.email };
-      localStorage.setItem(storageKey, JSON.stringify(updated));
+      try {
+        const currentLocal = JSON.parse(localStorage.getItem(storageKey) || "{}");
+        const updated = { ...currentLocal, ...profileDataRef.current, image: "", email: session?.user?.email };
+        localStorage.setItem(storageKey, JSON.stringify(updated));
+      } catch {
+        // Ignore storage errors
+      }
 
       if (typeof window !== "undefined") {
         window.dispatchEvent(
@@ -238,11 +314,11 @@ export default function RestaurantAdminProfileClient() {
         );
       }
 
-      setToastMessage("Profile photo removed successfully!");
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
+      showToastNotification("success", "Profile photo removed successfully!");
     } catch (err) {
       console.error("Failed to remove profile photo:", err);
+      setProfileData((prev) => ({ ...prev, image: previousImage }));
+      showToastNotification("error", err?.message || "Failed to remove profile photo.");
     }
   }
 
@@ -250,7 +326,6 @@ export default function RestaurantAdminProfileClient() {
     e.preventDefault();
     setSaving(true);
     try {
-      // 1. Save to backend database
       const res = await fetch("/api/restaurant/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -261,15 +336,23 @@ export default function RestaurantAdminProfileClient() {
           image: profileData.image,
         }),
       });
+      const ct = res.headers.get("content-type") || "";
+      const data = ct.includes("application/json") ? await res.json() : null;
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || "Failed to save profile changes.");
+      }
 
-      // 2. Persist to local storage for quick offline sync
       const isStaffUser = session?.user?.role === "staff";
       const storageKey = isStaffUser
         ? `pet_protocols_staff_profile_${session?.user?.id || session?.user?.email || "staff"}`
         : "pet_protocols_manager_profile";
 
-      localStorage.setItem(storageKey, JSON.stringify({ ...profileData, email: session?.user?.email }));
-      localStorage.setItem("pet_kitchen_sound_alerts", profileData.soundAlerts ? "true" : "false");
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({ ...profileData, email: session?.user?.email }));
+        localStorage.setItem("pet_kitchen_sound_alerts", profileData.soundAlerts ? "true" : "false");
+      } catch {
+        // Ignore storage quota errors
+      }
 
       if (typeof window !== "undefined") {
         window.dispatchEvent(
@@ -284,20 +367,19 @@ export default function RestaurantAdminProfileClient() {
         );
       }
 
-      // 3. Update session if supported
       if (typeof update === "function") {
-        update();
+        try {
+          await update();
+        } catch (err) {
+          console.error("Session update failed:", err);
+        }
       }
 
-      setToastMessage(isStaffUser ? "Staff profile saved successfully!" : "Manager profile saved successfully!");
       setIsEditModalOpen(false);
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
+      showToastNotification("success", isStaffUser ? "Staff profile saved successfully!" : "Manager profile saved successfully!");
     } catch (err) {
       console.error("Save profile error:", err);
-      setToastMessage("Failed to save profile changes.");
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
+      showToastNotification("error", err?.message || "Failed to save profile changes.");
     } finally {
       setSaving(false);
     }
@@ -313,7 +395,12 @@ export default function RestaurantAdminProfileClient() {
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto font-jakarta space-y-6">
       {/* Toast Alert */}
       {showToast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-bold animate-in fade-in slide-in-from-bottom-3 duration-200">
+        <div
+          role={toastType === "error" ? "alert" : "status"}
+          className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6 right-4 sm:right-6 z-50 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-bold animate-fade-in ${
+            toastType === "error" ? "bg-rose-600" : "bg-emerald-600"
+          }`}
+        >
           <CheckCircle2 size={16} /> {toastMessage}
         </div>
       )}
@@ -324,10 +411,12 @@ export default function RestaurantAdminProfileClient() {
         <div className="flex flex-row items-start gap-4 sm:gap-5">
           {/* Avatar with Camera upload trigger */}
           <div className="relative group shrink-0">
-            <div
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-[#eefbf4] dark:bg-emerald-950/20 border border-[#a7f3d0] dark:border-emerald-500/30 flex items-center justify-center overflow-hidden cursor-pointer"
-              title="Click camera icon to change profile photo"
+              className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-[#eefbf4] dark:bg-emerald-950/20 border border-[#a7f3d0] dark:border-emerald-500/30 flex items-center justify-center overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              title="Click to change profile photo"
+              aria-label="Change profile photo"
             >
               {profileData.image ? (
                 <img
@@ -340,7 +429,7 @@ export default function RestaurantAdminProfileClient() {
                   {userInitial}
                 </span>
               )}
-            </div>
+            </button>
 
             {/* Upload badge button */}
             <button
@@ -365,12 +454,12 @@ export default function RestaurantAdminProfileClient() {
           <div className="space-y-1 min-w-0 flex-1">
             <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-[#eefbf4] dark:bg-emerald-950/30 text-[#059669] dark:text-emerald-400 border border-[#bbf7d0] dark:border-emerald-500/30">
               <User size={13} className="text-[#059669] dark:text-emerald-400" />
-              <span>{profileData.roleTitle || (isStaff ? "Delivery Staff" : "Branch Operations Lead")}</span>
+              <span>{profileData.roleTitle || (isStaff ? "Staff Member" : "Branch Operations Lead")}</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-stone-900 dark:text-white mt-1">
               {managerName}
             </h1>
-            <p className="text-stone-500 dark:text-stone-400 text-xs sm:text-sm font-medium">
+            <p className="text-stone-500 dark:text-stone-400 text-xs sm:text-sm font-medium break-all">
               {managerEmail}
             </p>
             <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#ff6a1f]">
@@ -378,7 +467,7 @@ export default function RestaurantAdminProfileClient() {
               <span>{restaurantName}</span>
             </div>
             <p className="text-stone-500 dark:text-stone-400 text-xs flex items-center gap-1.5 pt-0.5">
-              <Phone size={12} className="text-stone-400" />
+              <Phone size={12} className="text-stone-500 dark:text-stone-400" />
               <span>{profileData.phone}</span>
             </p>
 
@@ -400,11 +489,11 @@ export default function RestaurantAdminProfileClient() {
         </div>
 
         {/* 3 Action Buttons Row */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3 mt-6">
+        <div className="flex flex-wrap sm:grid sm:grid-cols-3 gap-2 sm:gap-3 mt-6">
           <button
             type="button"
             onClick={() => setIsEditModalOpen(true)}
-            className="flex items-center justify-center gap-1.5 py-3 px-2 rounded-2xl border border-stone-200/90 dark:border-white/10 hover:border-orange-500 bg-white dark:bg-stone-800 text-stone-800 dark:text-stone-100 text-xs font-bold transition shadow-2xs active:scale-95 cursor-pointer"
+            className="flex-1 min-w-[120px] sm:min-w-0 flex items-center justify-center gap-1.5 py-3 px-2 rounded-2xl border border-stone-200/90 dark:border-white/10 hover:border-orange-500 bg-white dark:bg-stone-800 text-stone-800 dark:text-stone-100 text-xs font-bold transition shadow-2xs active:scale-95 cursor-pointer"
           >
             <Edit3 size={14} className="text-[#ff6a1f] shrink-0" />
             <span className="truncate">Edit Profile</span>
@@ -413,7 +502,7 @@ export default function RestaurantAdminProfileClient() {
           <button
             type="button"
             onClick={() => setOnDuty(!onDuty)}
-            className={`flex items-center justify-center gap-1.5 py-3 px-2 rounded-2xl text-xs font-bold uppercase transition border shadow-2xs active:scale-95 cursor-pointer ${
+            className={`flex-1 min-w-[120px] sm:min-w-0 flex items-center justify-center gap-1.5 py-3 px-2 rounded-2xl text-xs font-bold uppercase transition border shadow-2xs active:scale-95 cursor-pointer ${
               onDuty
                 ? "bg-[#eefbf4] dark:bg-emerald-950/30 text-[#059669] dark:text-emerald-400 border-[#bbf7d0] dark:border-emerald-500/30"
                 : "bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700"
@@ -424,13 +513,14 @@ export default function RestaurantAdminProfileClient() {
           </button>
 
           <button
+            type="button"
             onClick={async () => {
               try {
                 await performLogout({ redirect: false });
               } catch (e) {}
               window.location.href = "/login";
             }}
-            className="flex items-center justify-center gap-1.5 py-3 px-2 rounded-2xl border border-[#fecdd3] dark:border-rose-500/30 bg-[#fff1f2] dark:bg-rose-950/30 text-[#e11d48] dark:text-rose-400 font-bold text-xs uppercase tracking-wider transition active:scale-95 shadow-2xs cursor-pointer"
+            className="flex-1 min-w-[120px] sm:min-w-0 flex items-center justify-center gap-1.5 py-3 px-2 rounded-2xl border border-[#fecdd3] dark:border-rose-500/30 bg-[#fff1f2] dark:bg-rose-950/30 text-[#e11d48] dark:text-rose-400 font-bold text-xs uppercase tracking-wider transition active:scale-95 shadow-2xs cursor-pointer"
             title="End session"
           >
             <LogOut size={13} className="shrink-0" />
@@ -441,48 +531,48 @@ export default function RestaurantAdminProfileClient() {
 
       {/* ── METRICS SUMMARY CARD (Separate card with icon badges) ────────────────── */}
       <div className="bg-white/95 dark:bg-[#10141f]/90 backdrop-blur-md border border-stone-100 dark:border-white/10 rounded-3xl p-5 sm:p-6 shadow-xs dark:shadow-xl mt-4 sm:mt-5 mb-8">
-        <div className="grid grid-cols-3 divide-x divide-stone-100 dark:divide-white/10 text-center">
-          <div className="px-1 sm:px-2 flex flex-col items-center">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-3 divide-y min-[380px]:divide-y-0 min-[380px]:divide-x divide-stone-100 dark:divide-white/10 text-center">
+          <div className="py-3 min-[380px]:py-0 px-1 sm:px-2 flex flex-col items-center">
             <div className="w-10 h-10 rounded-2xl bg-[#eefbf4] dark:bg-emerald-500/10 text-[#059669] dark:text-emerald-400 flex items-center justify-center mb-2.5">
               <List size={18} />
             </div>
             <span className="text-[10px] sm:text-[11px] text-stone-500 dark:text-stone-400 uppercase font-bold tracking-wider block">
               MENU DISHES
             </span>
-            <p className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white mt-1">
+            <p className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white mt-1 tabular-nums">
               {stats.totalProducts || stats.productsCount || 0}
             </p>
-            <span className="text-[11px] sm:text-xs text-stone-400 font-medium block mt-0.5">
+            <span className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 font-medium block mt-0.5">
               Total
             </span>
           </div>
 
-          <div className="px-1 sm:px-2 flex flex-col items-center">
+          <div className="py-3 min-[380px]:py-0 px-1 sm:px-2 flex flex-col items-center">
             <div className="w-10 h-10 rounded-2xl bg-[#eff6ff] dark:bg-blue-500/10 text-[#2563eb] dark:text-blue-400 flex items-center justify-center mb-2.5">
               <ShoppingBag size={18} />
             </div>
             <span className="text-[10px] sm:text-[11px] text-stone-500 dark:text-stone-400 uppercase font-bold tracking-wider block">
               TOTAL ORDERS
             </span>
-            <p className="text-xl sm:text-2xl font-black text-[#2563eb] dark:text-blue-400 mt-1">
+            <p className="text-xl sm:text-2xl font-black text-[#2563eb] dark:text-blue-400 mt-1 tabular-nums">
               {stats.totalOrders || stats.ordersCount || 0}
             </p>
-            <span className="text-[11px] sm:text-xs text-stone-400 font-medium block mt-0.5">
+            <span className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 font-medium block mt-0.5">
               Completed
             </span>
           </div>
 
-          <div className="px-1 sm:px-2 flex flex-col items-center">
+          <div className="py-3 min-[380px]:py-0 px-1 sm:px-2 flex flex-col items-center">
             <div className="w-10 h-10 rounded-2xl bg-[#eefbf4] dark:bg-emerald-500/10 text-[#059669] dark:text-emerald-400 flex items-center justify-center mb-2.5">
               <IndianRupee size={18} />
             </div>
             <span className="text-[10px] sm:text-[11px] text-stone-500 dark:text-stone-400 uppercase font-bold tracking-wider block">
               TOTAL REVENUE
             </span>
-            <p className="text-xl sm:text-2xl font-black text-[#059669] dark:text-emerald-400 mt-1">
+            <p className="text-xl sm:text-2xl font-black text-[#059669] dark:text-emerald-400 mt-1 tabular-nums break-all">
               ₹{stats.totalRevenue || 0}
             </p>
-            <span className="text-[11px] sm:text-xs text-stone-400 font-medium block mt-0.5">
+            <span className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 font-medium block mt-0.5">
               Earned
             </span>
           </div>
@@ -497,6 +587,7 @@ export default function RestaurantAdminProfileClient() {
           { id: "tools", label: "Quick Navigation" },
         ].map((tab) => (
           <button
+            type="button"
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
@@ -601,32 +692,33 @@ export default function RestaurantAdminProfileClient() {
             {CHIME_OPTIONS.map((c) => (
               <div
                 key={c.id}
-                onClick={() => handleChimeChange(c.id)}
-                className={`p-4 rounded-xl border cursor-pointer transition flex items-center justify-between ${
+                className={`p-4 rounded-xl border transition flex items-center justify-between gap-2 ${
                   selectedChime === c.id
                     ? "bg-orange-500/10 border-orange-500 text-stone-900 dark:text-white"
                     : "bg-stone-50 dark:bg-white/5 border-stone-200/80 dark:border-white/10 text-stone-700 dark:text-stone-300 hover:border-orange-500/50"
                 }`}
               >
-                <div>
+                <button
+                  type="button"
+                  onClick={() => handleChimeChange(c.id)}
+                  aria-pressed={selectedChime === c.id}
+                  className="text-left flex-1 min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 rounded-lg"
+                >
                   <div className="text-xs font-bold flex items-center gap-2">
                     {c.label}
                     {selectedChime === c.id && (
-                      <span className="w-2 h-2 rounded-full bg-orange-500" />
+                      <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
                     )}
                   </div>
                   <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
                     {c.desc}
                   </div>
-                </div>
+                </button>
 
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleChimeChange(c.id);
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-orange-500/20 text-orange-500 font-bold text-xs hover:bg-orange-500/30 transition shrink-0 ml-2"
+                  onClick={() => handleChimeChange(c.id)}
+                  className="px-2.5 py-1.5 rounded-lg bg-orange-500/20 text-orange-600 dark:text-orange-400 font-bold text-xs hover:bg-orange-500/30 transition shrink-0 cursor-pointer"
                 >
                   🔊 Play
                 </button>
@@ -649,7 +741,7 @@ export default function RestaurantAdminProfileClient() {
                 Branch Dashboard & KPI Stats
               </h4>
             </div>
-            <ArrowRight size={16} className="text-stone-400 group-hover:text-orange-500 transition" />
+            <ArrowRight size={16} className="text-stone-500 dark:text-stone-400 group-hover:text-orange-500 transition" />
           </Link>
 
           <Link
@@ -662,7 +754,7 @@ export default function RestaurantAdminProfileClient() {
                 Manage Incoming Kitchen Orders
               </h4>
             </div>
-            <ArrowRight size={16} className="text-stone-400 group-hover:text-orange-500 transition" />
+            <ArrowRight size={16} className="text-stone-500 dark:text-stone-400 group-hover:text-orange-500 transition" />
           </Link>
 
           <Link
@@ -675,7 +767,7 @@ export default function RestaurantAdminProfileClient() {
                 Edit Dishes, Prices & Stock
               </h4>
             </div>
-            <ArrowRight size={16} className="text-stone-400 group-hover:text-orange-500 transition" />
+            <ArrowRight size={16} className="text-stone-500 dark:text-stone-400 group-hover:text-orange-500 transition" />
           </Link>
 
           <Link
@@ -688,14 +780,14 @@ export default function RestaurantAdminProfileClient() {
                 Configure Contact & Appearance
               </h4>
             </div>
-            <ArrowRight size={16} className="text-stone-400 group-hover:text-orange-500 transition" />
+            <ArrowRight size={16} className="text-stone-500 dark:text-stone-400 group-hover:text-orange-500 transition" />
           </Link>
         </div>
       )}
 
       {/* ── EDIT MANAGER PROFILE MODAL ────────────────────────────── */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-fade-in overflow-y-auto">
           <div className="bg-white dark:bg-[#10141f] border border-stone-200 dark:border-white/10 rounded-2xl sm:rounded-3xl max-w-lg w-full shadow-2xl relative max-h-[90vh] flex flex-col overflow-hidden my-auto">
             <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-stone-100 dark:border-white/10 shrink-0 bg-white dark:bg-[#10141f]">
               <div className="flex items-center gap-2">
@@ -707,7 +799,8 @@ export default function RestaurantAdminProfileClient() {
               <button
                 type="button"
                 onClick={() => setIsEditModalOpen(false)}
-                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-stone-800 transition"
+                aria-label="Close modal"
+                className="p-1.5 rounded-lg text-stone-500 dark:text-stone-400 hover:text-stone-700 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-stone-800 transition cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -730,7 +823,7 @@ export default function RestaurantAdminProfileClient() {
                         />
                       ) : (
                         <span className="font-extrabold text-xl text-orange-500">
-                          {profileData.name?.charAt(0) || "M"}
+                          {userInitial}
                         </span>
                       )}
                     </div>
@@ -756,7 +849,7 @@ export default function RestaurantAdminProfileClient() {
                           </button>
                         )}
                       </div>
-                      <p className="text-[11px] text-stone-400">
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
                         Recommended: square JPG or PNG, max 2MB
                       </p>
                     </div>

@@ -1,6 +1,7 @@
 "use client";
 
-import { ShoppingBag, CheckCircle, XCircle } from "lucide-react";
+import { useState, useEffect } from "react";
+import { ShoppingBag } from "lucide-react";
 
 export default function OrderingSection({ form, onChange, onSave, saving }) {
   const orderTypes = form.orderTypes || { delivery: true, pickup: true };
@@ -10,6 +11,12 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
   };
   const orderLimits = form.orderLimits || { minOrderAmount: 0 };
   const cancellationSettings = form.cancellationSettings || { allowCustomerCancel: true };
+  const timeoutMinutes = orderingSettings.uncollectedTimeoutMinutes ?? 60;
+  const [timeoutInput, setTimeoutInput] = useState(String(timeoutMinutes));
+
+  useEffect(() => {
+    setTimeoutInput(String(timeoutMinutes));
+  }, [timeoutMinutes]);
 
   function updateOrderType(type, val) {
     onChange("orderTypes", { ...orderTypes, [type]: val });
@@ -63,7 +70,7 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => onChange("acceptingOrders", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 dark:peer-focus-visible:ring-offset-[#10141f] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -80,7 +87,7 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateOrderType("delivery", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 dark:peer-focus-visible:ring-offset-[#10141f] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -97,7 +104,7 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateOrderType("pickup", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 dark:peer-focus-visible:ring-offset-[#10141f] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -114,7 +121,7 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateOrdering("autoAcceptOrders", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 dark:peer-focus-visible:ring-offset-[#10141f] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -149,7 +156,7 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateCancellation("allowCustomerCancel", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 dark:peer-focus-visible:ring-offset-[#10141f] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -170,7 +177,7 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
                 onChange={(e) => updateOrdering("autoDismissUncollectedOrders", e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
+              <div className="w-11 h-6 bg-zinc-300 dark:bg-zinc-700 peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-orange-500 peer-focus-visible:ring-offset-2 dark:peer-focus-visible:ring-offset-[#10141f] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
             </label>
           </div>
 
@@ -185,14 +192,17 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
                   Orders sitting in Ready status longer than this duration are dismissed / marked undelivered
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {[45, 50, 60, 90].map((mins) => (
                   <button
                     key={mins}
                     type="button"
-                    onClick={() => updateOrdering("uncollectedTimeoutMinutes", mins)}
+                    onClick={() => {
+                      setTimeoutInput(String(mins));
+                      updateOrdering("uncollectedTimeoutMinutes", mins);
+                    }}
                     className={`px-2 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                      (orderingSettings.uncollectedTimeoutMinutes ?? 60) === mins
+                      timeoutMinutes === mins
                         ? "bg-orange-500 text-white border-orange-500"
                         : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700"
                     }`}
@@ -204,8 +214,28 @@ export default function OrderingSection({ form, onChange, onSave, saving }) {
                   type="number"
                   min="10"
                   max="240"
-                  value={orderingSettings.uncollectedTimeoutMinutes ?? 60}
-                  onChange={(e) => updateOrdering("uncollectedTimeoutMinutes", parseInt(e.target.value, 10) || 60)}
+                  value={timeoutInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setTimeoutInput(raw);
+                    if (raw === "") return;
+                    const parsed = parseInt(raw, 10);
+                    if (Number.isFinite(parsed)) {
+                      updateOrdering("uncollectedTimeoutMinutes", parsed);
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = parseInt(timeoutInput, 10);
+                    if (!Number.isFinite(parsed)) {
+                      setTimeoutInput(String(timeoutMinutes));
+                      return;
+                    }
+                    const clamped = Math.min(240, Math.max(10, parsed));
+                    setTimeoutInput(String(clamped));
+                    if (clamped !== timeoutMinutes) {
+                      updateOrdering("uncollectedTimeoutMinutes", clamped);
+                    }
+                  }}
                   className="w-20 px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs sm:text-sm font-semibold outline-none focus:border-orange-500 text-center"
                 />
                 <span className="text-xs text-zinc-500 dark:text-zinc-400 font-bold">mins</span>

@@ -1,7 +1,7 @@
 import ProductsClient from "./ProductsClient";
 
 export const metadata = {
-  title: "Manage Restaurant Products — पेट Protocols",
+  title: "Manage Restaurant Products",
   description: "Add, edit, price, and toggle availability of your restaurant dishes.",
 };
 

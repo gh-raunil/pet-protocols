@@ -13,6 +13,15 @@ const defaultBackend = isDev ? 'http://127.0.0.1:4000' : 'https://pet-protocols-
 const backendUrl = normalizeUrl(process.env.BACKEND_INTERNAL_URL, defaultBackend)
 
 const nextConfig = {
+  allowedDevOrigins: ['127.0.0.1', 'localhost'],
+  onDemandEntries: {
+    maxInactiveAge: 60 * 60 * 1000,
+    pagesBufferLength: 25,
+  },
+  experimental: {
+    // Allow local dev backend cold-compiles more headroom than the 30s default.
+    proxyTimeout: isDev ? 60000 : 30000,
+  },
   images: {
     remotePatterns: [
       {

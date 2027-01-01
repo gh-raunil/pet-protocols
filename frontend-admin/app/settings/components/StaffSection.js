@@ -1,15 +1,13 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { toast } from "react-hot-toast";
 import {
   Users,
   UserPlus,
   Edit2,
   Trash2,
-  CheckCircle2,
   XCircle,
-  AlertCircle,
   Shield,
   Key,
   Phone,
@@ -22,6 +20,8 @@ import {
   Truck,
   Package,
   Headphones,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 export const AVAILABLE_ROLES = [
@@ -84,22 +84,13 @@ export const AVAILABLE_ROLES = [
 export default function StaffSection() {
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setRawError] = useState("");
-  const setError = (msg) => {
-    setRawError(msg);
-    if (msg) toast.error(msg);
-  };
-  const [success, setRawSuccess] = useState("");
-  const setSuccess = (msg) => {
-    setRawSuccess(msg);
-    if (msg) toast.success(msg);
-  };
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const [formData, setFormData] = useState({
     name: "",
@@ -110,37 +101,51 @@ export default function StaffSection() {
     status: "active",
   });
 
-  async function loadStaff() {
+  const loadStaff = useCallback(async (signal) => {
     try {
       setLoading(true);
-      setError("");
-      const res = await fetch("/api/restaurant/staff");
-      const data = await res.json();
-      if (data.success && Array.isArray(data.staff)) {
-        setStaff(data.staff);
-      } else {
-        setError(data.message || data.error || "Failed to load staff list.");
+      const res = await fetch("/api/restaurant/staff", { signal });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !Array.isArray(data?.staff)) {
+        toast.error(data?.message || data?.error || "Failed to load staff list.");
+        return;
       }
+      setStaff(data.staff);
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error("Load staff error:", err);
-      setError("Network error while loading staff.");
+      toast.error("Network error while loading staff.");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
-    loadStaff();
-  }, []);
+    const controller = new AbortController();
+    loadStaff(controller.signal);
+    return () => controller.abort();
+  }, [loadStaff]);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    function handleKeyDown(e) {
+      if (e.key === "Escape") setModalOpen(false);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [modalOpen]);
 
   function handleOpenCreate() {
     setEditingStaff(null);
+    setShowPassword(false);
     setFormData({
       name: "",
       email: "",
       phone: "",
       staffRoles: ["Kitchen"],
-      password: "TempPassword@123",
+      password: "",
       status: "active",
     });
     setModalOpen(true);
@@ -148,6 +153,7 @@ export default function StaffSection() {
 
   function handleOpenEdit(member) {
     setEditingStaff(member);
+    setShowPassword(false);
     const existingRoles =
       Array.isArray(member.staffRoles) && member.staffRoles.length > 0
         ? member.staffRoles
@@ -183,20 +189,30 @@ export default function StaffSection() {
   async function handleSubmit(e) {
     e.preventDefault();
     if (!formData.name.trim() || !formData.email.trim()) {
-      setError("Name and email are required.");
+      toast.error("Name and email are required.");
       return;
     }
     if (!formData.staffRoles || formData.staffRoles.length === 0) {
-      setError("Please select at least one assigned role for this staff member.");
+      toast.error("Please select at least one assigned role for this staff member.");
+      return;
+    }
+
+    const isEdit = Boolean(editingStaff?._id);
+    const trimmedPassword = formData.password ? formData.password.trim() : "";
+
+    if (!isEdit && trimmedPassword.length < 6) {
+      toast.error("Initial password must be at least 6 characters long.");
+      return;
+    }
+
+    if (isEdit && trimmedPassword.length > 0 && trimmedPassword.length < 6) {
+      toast.error("New password must be at least 6 characters long, or leave it blank to keep unchanged.");
       return;
     }
 
     try {
       setSubmitting(true);
-      setError("");
-      setSuccess("");
 
-      const isEdit = Boolean(editingStaff?._id);
       const url = isEdit
         ? `/api/restaurant/staff/${editingStaff._id}`
         : "/api/restaurant/staff";
@@ -211,8 +227,8 @@ export default function StaffSection() {
         status: formData.status,
       };
 
-      if (!isEdit || (formData.password && formData.password.trim().length >= 6)) {
-        payload.password = formData.password.trim();
+      if (!isEdit || trimmedPassword.length >= 6) {
+        payload.password = trimmedPassword;
       }
 
       const res = await fetch(url, {
@@ -220,18 +236,19 @@ export default function StaffSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
 
-      if (data.success) {
-        setSuccess(data.message || (isEdit ? "Staff member updated!" : "Staff member added!"));
-        setModalOpen(false);
-        loadStaff();
-      } else {
-        setError(data.message || data.error || "Failed to save staff member.");
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || data?.error || "Failed to save staff member.");
+        return;
       }
+
+      toast.success(data.message || (isEdit ? "Staff member updated!" : "Staff member added!"));
+      setModalOpen(false);
+      loadStaff();
     } catch (err) {
       console.error("Save staff error:", err);
-      setError(err.message || "Failed to save staff member.");
+      toast.error(err.message || "Failed to save staff member.");
     } finally {
       setSubmitting(false);
     }
@@ -245,14 +262,18 @@ export default function StaffSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: newStatus }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setStaff((prev) =>
-          prev.map((s) => (s._id === member._id ? { ...s, status: newStatus } : s))
-        );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || data?.error || "Failed to update staff status.");
+        return;
       }
+      setStaff((prev) =>
+        prev.map((s) => (s._id === member._id ? { ...s, status: newStatus } : s))
+      );
+      toast.success(`Staff member marked as ${newStatus}.`);
     } catch (err) {
       console.error("Toggle status error:", err);
+      toast.error("Network error while updating staff status.");
     }
   }
 
@@ -262,16 +283,16 @@ export default function StaffSection() {
       const res = await fetch(`/api/restaurant/staff/${id}`, {
         method: "DELETE",
       });
-      const data = await res.json();
-      if (data.success) {
-        setSuccess("Staff member removed successfully.");
-        setStaff((prev) => prev.filter((s) => s._id !== id));
-      } else {
-        setError(data.message || "Failed to remove staff member.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || data?.error || "Failed to remove staff member.");
+        return;
       }
+      toast.success("Staff member removed successfully.");
+      setStaff((prev) => prev.filter((s) => s._id !== id));
     } catch (err) {
       console.error("Delete staff error:", err);
-      setError("Failed to remove staff member.");
+      toast.error("Failed to remove staff member.");
     }
   }
 
@@ -555,15 +576,25 @@ export default function StaffSection() {
 
       {/* Add / Edit Staff Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-[#10141f] border border-zinc-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-auto">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="staff-modal-title"
+            className="bg-white dark:bg-[#10141f] border border-zinc-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto"
+          >
             <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 shrink-0 bg-white dark:bg-[#10141f]">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center font-bold">
                   {editingStaff ? <Edit2 className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
                 </div>
                 <div>
-                  <h3 className="text-sm sm:text-base font-bold text-zinc-900 dark:text-white">
+                  <h3 id="staff-modal-title" className="text-sm sm:text-base font-bold text-zinc-900 dark:text-white">
                     {editingStaff ? "Edit Staff Member" : "Add Staff Member"}
                   </h3>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -574,6 +605,7 @@ export default function StaffSection() {
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
+                aria-label="Close staff modal"
                 className="text-zinc-400 hover:text-zinc-600 dark:hover:text-white cursor-pointer p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
               >
                 <XCircle className="w-5 h-5" />
@@ -682,18 +714,30 @@ export default function StaffSection() {
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
                     {editingStaff ? "Reset Login Password (Optional)" : "Initial Password"}
+                    {!editingStaff && <span className="text-orange-500"> *</span>}
                   </label>
                   <div className="relative">
                     <Key className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
                     <input
-                      type="text"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="new-password"
+                      required={!editingStaff}
+                      minLength={6}
                       value={formData.password}
                       onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                      placeholder={editingStaff ? "Leave blank to keep unchanged" : "TempPassword@123"}
-                      className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs sm:text-sm font-mono outline-none focus:border-orange-500"
+                      placeholder={editingStaff ? "Leave blank to keep unchanged" : "At least 6 characters"}
+                      className="w-full pl-9 pr-10 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs sm:text-sm font-mono outline-none focus:border-orange-500"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
-                  <p className="text-[11px] text-zinc-400 mt-1">
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
                     Staff will use this password to sign in at the Admin Portal.
                   </p>
                 </div>

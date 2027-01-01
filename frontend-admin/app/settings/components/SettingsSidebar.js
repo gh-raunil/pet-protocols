@@ -103,20 +103,27 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
     activeGroups[0];
   const CurrentIcon = currentItem.icon;
 
-  // Close dropdown on click outside
+  // Close dropdown on click outside or Escape
   useEffect(() => {
     function handleClickOutside(e) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setIsOpen(false);
       }
     }
+    function handleKeyDown(e) {
+      if (e.key === "Escape") {
+        setIsOpen(false);
+      }
+    }
     if (isOpen) {
       document.addEventListener("mousedown", handleClickOutside);
       document.addEventListener("touchstart", handleClickOutside);
+      document.addEventListener("keydown", handleKeyDown);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("touchstart", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen]);
 
@@ -155,7 +162,7 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
         >
           {activeGroups.map((group) => (
             <div key={group.title}>
-              <div className="px-2.5 py-1 text-[10px] font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
+              <div className="px-2.5 py-1 text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
                 {group.title}
               </div>
               <div className="mt-0.5 space-y-0.5">
@@ -176,7 +183,7 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
                     >
                       <Icon
                         className={`w-4 h-4 shrink-0 transition-colors ${
-                          isActive ? "text-orange-600 dark:text-orange-400" : "text-zinc-400 dark:text-zinc-500"
+                          isActive ? "text-orange-600 dark:text-orange-400" : "text-zinc-500 dark:text-zinc-400"
                         }`}
                       />
                       <span className="truncate">{item.label}</span>
@@ -211,7 +218,7 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
                   <span className="text-[10px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
                     {currentGroup.title}
                   </span>
-                  <span className="text-zinc-300 dark:text-zinc-700 text-xs">•</span>
+                  <span aria-hidden="true" className="text-zinc-400 dark:text-zinc-600 text-xs">•</span>
                   <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium">Settings Section</span>
                 </div>
                 <div className="text-sm font-bold text-zinc-900 dark:text-white truncate">
@@ -235,7 +242,7 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
                 onClick={() => setIsOpen(false)}
               />
 
-              <div className="absolute top-full left-0 right-0 mt-2 z-50 p-3 bg-white dark:bg-[#121620] border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl max-h-[70vh] overflow-y-auto space-y-3.5 animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute top-full left-0 right-0 mt-2 z-50 p-3 bg-white dark:bg-[#121620] border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl max-h-[70vh] overflow-y-auto space-y-3.5 animate-fade-in">
                 <div className="flex items-center justify-between px-1 pb-2 border-b border-zinc-100 dark:border-zinc-800/80">
                   <div>
                     <div className="text-xs font-bold text-zinc-900 dark:text-white">Settings Sections</div>
@@ -244,7 +251,8 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
                   <button
                     type="button"
                     onClick={() => setIsOpen(false)}
-                    className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                    aria-label="Close settings sections menu"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -252,7 +260,7 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
 
                 {activeGroups.map((group) => (
                   <div key={group.title} className="space-y-1">
-                    <div className="px-1 text-[10px] font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
+                    <div className="px-1 text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
                       {group.title}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
@@ -274,7 +282,7 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? "text-white" : "text-zinc-400 dark:text-zinc-500"}`} />
+                              <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? "text-white" : "text-zinc-500 dark:text-zinc-400"}`} />
                               <span className="truncate">{item.label}</span>
                             </div>
                             {isActive && <Check className="w-3.5 h-3.5 shrink-0 ml-2" />}
@@ -292,7 +300,7 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
         {/* Horizontal Quick Pill Scroller */}
         <div
           ref={pillContainerRef}
-          className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4 pt-0.5"
+          className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden px-0.5 pt-0.5"
         >
           {allItems.map((item) => {
             const Icon = item.icon;
@@ -309,7 +317,7 @@ export default function SettingsSidebar({ activeSection, onSelectSection }) {
                     : "bg-white dark:bg-[#10141f] border border-zinc-200/90 dark:border-zinc-800/90 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? "text-white" : "text-zinc-400 dark:text-zinc-500"}`} />
+                <Icon className={`w-3.5 h-3.5 ${isActive ? "text-white" : "text-zinc-500 dark:text-zinc-400"}`} />
                 <span>{item.label}</span>
               </button>
             );

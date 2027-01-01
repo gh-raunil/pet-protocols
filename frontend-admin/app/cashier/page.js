@@ -1,7 +1,7 @@
 import CashierClient from "./CashierClient";
 
 export const metadata = {
-  title: "Cashier & Billing POS — पेट Protocols Kitchen",
+  title: "Cashier & Billing POS",
   description: "Front counter billing, cash register, and payment settlement.",
 };
 

@@ -1,8 +1,8 @@
 import Link from 'next/link';
-import { ArrowLeft, LayoutDashboard, Compass } from 'lucide-react';
+import { UtensilsCrossed, LayoutDashboard, Compass } from 'lucide-react';
 
 export const metadata = {
-  title: '404 — Page Not Found | पेट Protocols',
+  title: "404 — Page Not Found",
   description: 'The requested restaurant management route does not exist.',
 };
 
@@ -15,8 +15,8 @@ export default function NotFound() {
         <span>HTTP 404 • Missing Route</span>
       </div>
 
-      <div className="w-20 h-20 rounded-3xl bg-surface-secondary border border-border-default flex items-center justify-center text-4xl mb-6 shadow-sm">
-        🍽️
+      <div className="w-20 h-20 rounded-3xl bg-surface-secondary border border-border-default flex items-center justify-center text-orange-600 dark:text-orange-400 mb-6 shadow-sm">
+        <UtensilsCrossed size={32} aria-hidden="true" />
       </div>
 
       <h1 className="text-3xl sm:text-4xl font-extrabold text-stone-900 dark:text-white tracking-tight mb-3">
@@ -30,14 +30,14 @@ export default function NotFound() {
       <div className="flex flex-wrap items-center justify-center gap-3">
         <Link
           href="/dashboard"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-sm transition active:scale-95"
+          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs shadow-sm transition active:scale-95"
         >
           <LayoutDashboard size={14} />
           <span>Go to Dashboard</span>
         </Link>
         <Link
           href="/"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-surface-secondary hover:bg-surface-elevated text-stone-700 dark:text-stone-300 border border-border-default font-bold text-xs transition active:scale-95"
+          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-surface-secondary hover:bg-surface-elevated text-stone-700 dark:text-stone-300 border border-border-default font-bold text-xs transition active:scale-95"
         >
           <Compass size={14} />
           <span>Station Switcher</span>

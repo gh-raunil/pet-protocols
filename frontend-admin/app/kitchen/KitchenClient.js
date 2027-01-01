@@ -16,6 +16,21 @@ export default function KitchenClient() {
     }
   }, [status, router]);
 
+  if (status === "loading") {
+    return (
+      <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto font-jakarta">
+        <div className="flex flex-col items-center justify-center py-24 text-stone-500 dark:text-stone-400">
+          <div className="w-8 h-8 border-2 border-orange-500 border-t-transparent rounded-full animate-spin mb-3" />
+          <p className="text-sm font-medium">Verifying kitchen session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (status !== "authenticated") {
+    return null;
+  }
+
   const restaurantName = session?.user?.restaurantName || "";
 
   return (

@@ -3,7 +3,6 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import {
   Receipt,
-  DollarSign,
   CreditCard,
   Banknote,
   Search,
@@ -11,31 +10,14 @@ import {
   AlertCircle,
   Printer,
   RefreshCw,
-  Clock,
-  User,
-  ShoppingBag,
   X,
-  FileText,
-  XCircle,
   Check,
   AlertTriangle,
   Calendar,
-  CalendarDays,
-  ChevronDown,
-  ChevronRight,
-  Info,
-  ArrowUpRight,
-  ShieldCheck,
-  CheckCheck,
   MoreVertical,
-  SlidersHorizontal,
   ArrowUpDown,
   Copy,
-  ChevronLeft,
   Eye,
-  Truck,
-  ChefHat,
-  Filter,
   Layers,
 } from "lucide-react";
 
@@ -93,6 +75,16 @@ function getShortOrderId(order) {
   const parts = rawId.split("_");
   const suffix = parts[parts.length - 1];
   return `#${suffix.slice(-5).toUpperCase()}`;
+}
+
+function isPickupOrder(order) {
+  if (!order) return false;
+  return Boolean(
+    order.isPickup ||
+      order.orderType === "pickup" ||
+      order.address?.addressType === "Takeaway" ||
+      order.address?.addressType === "pickup"
+  );
 }
 
 // ── REFINED OPERATIONAL STATUS RESOLVERS ────────────────────────────────
@@ -154,9 +146,7 @@ function getOperationalStatus(order) {
 
   // 2. Collection State
   const isCod =
-    /cod|cash/i.test(order.paymentMethod || "") &&
-    !order.isPickup &&
-    order.orderType !== "pickup";
+    /cod|cash/i.test(order.paymentMethod || "") && !isPickupOrder(order);
   const codCollected = Boolean(order.codPaymentHandler?.collected);
   const codCollectedAt = order.codPaymentHandler?.collectedAt;
   const collectorName = order.codPaymentHandler?.name || "Delivery Partner";
@@ -265,7 +255,6 @@ function getOperationalStatus(order) {
 export default function CashierWorkspace({ restaurantName = "" }) {
   // ── CORE DATA & SERVER STATE ──────────────────────────────────────────
   const [orders, setOrders] = useState([]);
-  const [totalOrdersCount, setTotalOrdersCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -307,7 +296,17 @@ export default function CashierWorkspace({ restaurantName = "" }) {
 
   // Active contextual menu dropdown state
   const [openMenuId, setOpenMenuId] = useState(null);
+  const [menuPosition, setMenuPosition] = useState(null);
   const menuRef = useRef(null);
+  const menuTriggerRef = useRef(null);
+  const abortControllerRef = useRef(null);
+  const copyTimeoutRef = useRef(null);
+
+  const closeRowMenu = useCallback(() => {
+    setOpenMenuId(null);
+    setMenuPosition(null);
+    menuTriggerRef.current = null;
+  }, []);
 
   // Debounce search input (300ms)
   useEffect(() => {
@@ -318,16 +317,39 @@ export default function CashierWorkspace({ restaurantName = "" }) {
     return () => clearTimeout(handler);
   }, [searchQuery]);
 
-  // Click outside listener for action menu
+  // Cleanup clipboard feedback timeout on unmount
   useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current) {
+        clearTimeout(copyTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  // Click outside & scroll/resize listeners for fixed action menu
+  useEffect(() => {
+    if (!openMenuId) return;
     function handleClickOutside(e) {
-      if (menuRef.current && !menuRef.current.contains(e.target)) {
-        setOpenMenuId(null);
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(e.target) &&
+        (!menuTriggerRef.current || !menuTriggerRef.current.contains(e.target))
+      ) {
+        closeRowMenu();
       }
     }
+    function handleRepositionDismiss() {
+      closeRowMenu();
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+    window.addEventListener("resize", handleRepositionDismiss);
+    window.addEventListener("scroll", handleRepositionDismiss, true);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("resize", handleRepositionDismiss);
+      window.removeEventListener("scroll", handleRepositionDismiss, true);
+    };
+  }, [openMenuId, closeRowMenu]);
 
   // Keyboard shortcut listener for receipt printing & drawer
   useEffect(() => {
@@ -336,7 +358,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
         if (receiptOrder) setReceiptOrder(null);
         else if (drawerOrder) setDrawerOrder(null);
         else if (settlingOrder) setSettlingOrder(null);
-        else if (openMenuId) setOpenMenuId(null);
+        else if (openMenuId) closeRowMenu();
       } else if (receiptOrder && (e.ctrlKey || e.metaKey) && (e.key === "p" || e.key === "P")) {
         e.preventDefault();
         window.print();
@@ -344,11 +366,17 @@ export default function CashierWorkspace({ restaurantName = "" }) {
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [receiptOrder, drawerOrder, settlingOrder, openMenuId]);
+  }, [receiptOrder, drawerOrder, settlingOrder, openMenuId, closeRowMenu]);
 
   // ── SERVER DATA FETCHING ──────────────────────────────────────────────
   const fetchOrders = useCallback(
     async (isSilent = false) => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       try {
         if (!isSilent) setLoading(true);
         else setRefreshing(true);
@@ -370,32 +398,40 @@ export default function CashierWorkspace({ restaurantName = "" }) {
         params.append("sortBy", sortBy);
         params.append("sortOrder", sortOrder);
 
-        const res = await fetch(`/api/restaurant/orders?${params.toString()}`);
+        const res = await fetch(`/api/restaurant/orders?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
         let data = {};
         try {
-          if (res.ok) {
-            const text = await res.text();
-            data = JSON.parse(text);
-          } else {
-            data = { success: false, message: `Server status: ${res.status}` };
-          }
+          const text = await res.text();
+          data = text ? JSON.parse(text) : {};
         } catch {
-          data = { success: false, message: "Server connection temporarily interrupted." };
+          data = {};
         }
+        if (controller.signal.aborted) return;
 
-        if (data.success && Array.isArray(data.orders)) {
+        if (res.ok && data.success && Array.isArray(data.orders)) {
           setOrders(data.orders);
-          setTotalOrdersCount(data.totalOrders || data.orders.length);
           if (data.restaurant) setRestaurantObj(data.restaurant);
         } else {
-          setError(data.message || data.error || "Failed to load orders.");
+          setError(
+            data.message ||
+              data.error ||
+              (res.ok ? "Failed to load orders." : `Server status: ${res.status}`)
+          );
         }
       } catch (err) {
+        if (err?.name === "AbortError" || controller.signal.aborted) return;
         console.error("[Cashier Fetch Error]", err);
         setError("Network error fetching orders.");
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [dateRange, todayStr, yesterdayStr, customDate, debouncedSearch, orderTypeFilter, paymentFilter, sortBy, sortOrder]
@@ -403,21 +439,49 @@ export default function CashierWorkspace({ restaurantName = "" }) {
 
   useEffect(() => {
     fetchOrders();
-    const interval = setInterval(() => fetchOrders(true), 20000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      fetchOrders(true);
+    }, 20000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        fetchOrders(true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
   }, [fetchOrders]);
 
   // Copy order ID to clipboard
   const handleCopyOrderId = (e, orderId) => {
     e.stopPropagation();
-    navigator.clipboard?.writeText(orderId);
-    setCopySuccessId(orderId);
-    setTimeout(() => setCopySuccessId(null), 2000);
+    if (!orderId || !navigator.clipboard?.writeText) return;
+    navigator.clipboard
+      .writeText(orderId)
+      .then(() => {
+        setCopySuccessId(orderId);
+        if (copyTimeoutRef.current) {
+          clearTimeout(copyTimeoutRef.current);
+        }
+        copyTimeoutRef.current = setTimeout(() => setCopySuccessId(null), 2000);
+      })
+      .catch(() => {});
   };
 
   // ── ACTIONS: CASHIER SETTLE BILL & MANAGER COD CASH ───────────────────
   async function handleSettlePayment(orderId, paymentMethod) {
-    const targetOrder = orders.find((o) => o._id === orderId);
+    const targetOrder =
+      orders.find((o) => o._id === orderId) ||
+      (settlingOrder?._id === orderId ? settlingOrder : null);
     if (targetOrder?.status === "cancelled") {
       alert("Cancelled orders cannot be settled.");
       setSettlingOrder(null);
@@ -436,8 +500,14 @@ export default function CashierWorkspace({ restaurantName = "" }) {
           paymentMethod: chosenMethod,
         }),
       });
-      const data = await res.json();
-      if (data.success) {
+      let data = {};
+      try {
+        const text = await res.text();
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = {};
+      }
+      if (res.ok && data.success) {
         const nowIso = new Date().toISOString();
         setOrders((prev) =>
           prev.map((o) =>
@@ -463,7 +533,11 @@ export default function CashierWorkspace({ restaurantName = "" }) {
         }
         setSettlingOrder(null);
       } else {
-        alert(data.message || "Failed to settle payment.");
+        alert(
+          data.message ||
+            data.error ||
+            `Failed to settle payment (status ${res.status}).`
+        );
       }
     } catch (err) {
       console.error("[Settle Error]", err);
@@ -494,8 +568,14 @@ export default function CashierWorkspace({ restaurantName = "" }) {
           orderId,
         }),
       });
-      const data = await res.json();
-      if (data.success) {
+      let data = {};
+      try {
+        const text = await res.text();
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = {};
+      }
+      if (res.ok && data.success) {
         const nowIso = new Date().toISOString();
         setOrders((prev) =>
           prev.map((o) =>
@@ -524,7 +604,11 @@ export default function CashierWorkspace({ restaurantName = "" }) {
           }));
         }
       } else {
-        alert(data.message || "Failed to settle COD cash with manager.");
+        alert(
+          data.message ||
+            data.error ||
+            `Failed to settle COD cash with manager (status ${res.status}).`
+        );
       }
     } catch (err) {
       console.error("[Settle COD Error]", err);
@@ -557,6 +641,12 @@ export default function CashierWorkspace({ restaurantName = "" }) {
 
   // Client-side pagination slices
   const totalPages = Math.max(1, Math.ceil(processedOrders.length / pageSize));
+  useEffect(() => {
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
   const paginatedOrders = useMemo(() => {
     const start = (page - 1) * pageSize;
     return processedOrders.slice(start, start + pageSize);
@@ -565,7 +655,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
   // High-level metrics for quick header cards
   const metrics = useMemo(() => {
     const active = processedOrders.filter((o) => o.status !== "cancelled");
-    const totalCollected = processedOrders
+    const totalCollected = active
       .filter((o) => o.paymentStatus === "paid" || o.paymentStatus === "test_paid")
       .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
 
@@ -580,7 +670,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
       .filter((o) => o.paymentStatus !== "paid" && o.paymentStatus !== "test_paid")
       .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
 
-    const settledCount = processedOrders.filter((o) => {
+    const settledCount = active.filter((o) => {
       const op = getOperationalStatus(o);
       return op.settlementState === "settled";
     }).length;
@@ -767,13 +857,14 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 placeholder="Search order ID, customer name, phone, dish..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-800 dark:text-stone-200 placeholder-stone-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                className="w-full min-h-[40px] pl-8 pr-9 py-2 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-xs text-stone-800 dark:text-stone-200 placeholder-stone-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 text-xs"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 text-xs cursor-pointer"
+                  aria-label="Clear search"
                 >
                   ✕
                 </button>
@@ -789,7 +880,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                     setDateRange("today");
                     setPage(1);
                   }}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                     dateRange === "today"
                       ? "bg-emerald-600 text-white shadow-xs"
                       : "text-stone-600 dark:text-stone-400 hover:text-stone-900"
@@ -803,7 +894,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                     setDateRange("yesterday");
                     setPage(1);
                   }}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                     dateRange === "yesterday"
                       ? "bg-emerald-600 text-white shadow-xs"
                       : "text-stone-600 dark:text-stone-400 hover:text-stone-900"
@@ -817,7 +908,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                     setDateRange("all");
                     setPage(1);
                   }}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                     dateRange === "all"
                       ? "bg-emerald-600 text-white shadow-xs"
                       : "text-stone-600 dark:text-stone-400 hover:text-stone-900"
@@ -828,7 +919,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               </div>
 
               {/* Custom Date Input */}
-              <div className="flex items-center gap-1 bg-stone-100 dark:bg-white/5 border border-stone-200/80 dark:border-white/10 rounded-xl px-2 py-1 text-xs">
+              <div className="flex items-center gap-1 min-h-[36px] bg-stone-100 dark:bg-white/5 border border-stone-200/80 dark:border-white/10 rounded-xl px-2.5 py-1.5 text-xs">
                 <Calendar className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                 <input
                   type="date"
@@ -861,7 +952,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 setOrderTypeFilter(e.target.value);
                 setPage(1);
               }}
-              className="bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
+              className="min-h-[36px] bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1.5 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
             >
               <option value="all">Type: All</option>
               <option value="delivery">Type: Delivery</option>
@@ -875,7 +966,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 setPaymentFilter(e.target.value);
                 setPage(1);
               }}
-              className="bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
+              className="min-h-[36px] bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1.5 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
             >
               <option value="all">Payment: All</option>
               <option value="paid">Payment: Paid</option>
@@ -891,7 +982,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 setCollectionFilter(e.target.value);
                 setPage(1);
               }}
-              className="bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
+              className="min-h-[36px] bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1.5 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
             >
               <option value="all">Collection: All</option>
               <option value="collected">Collection: Collected</option>
@@ -905,7 +996,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 setSettlementFilter(e.target.value);
                 setPage(1);
               }}
-              className="bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
+              className="min-h-[36px] bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1.5 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
             >
               <option value="all">Settlement: All</option>
               <option value="settled">Settlement: Settled</option>
@@ -919,7 +1010,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 setCancellationFilter(e.target.value);
                 setPage(1);
               }}
-              className="bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
+              className="min-h-[36px] bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-xl px-2.5 py-1.5 text-stone-800 dark:text-stone-200 font-semibold cursor-pointer outline-none text-xs"
             >
               <option value="all">Status: All</option>
               <option value="active_only">Status: Active Orders</option>
@@ -931,7 +1022,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="text-xs font-bold text-rose-600 hover:text-rose-700 dark:text-rose-400 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/20 cursor-pointer"
+                className="min-h-[36px] text-xs font-bold text-rose-600 hover:text-rose-700 dark:text-rose-400 flex items-center gap-1 px-3 py-1.5 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/20 cursor-pointer"
               >
                 <X size={12} />
                 <span>Reset Filters</span>
@@ -947,7 +1038,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                   setPageSize(Number(e.target.value));
                   setPage(1);
                 }}
-                className="bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-lg px-2 py-0.5 text-stone-800 dark:text-stone-200 font-bold cursor-pointer outline-none text-xs"
+                className="min-h-[36px] bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 rounded-lg px-2 py-1 text-stone-800 dark:text-stone-200 font-bold cursor-pointer outline-none text-xs"
               >
                 <option value={25}>25</option>
                 <option value={50}>50</option>
@@ -963,31 +1054,101 @@ export default function CashierWorkspace({ restaurantName = "" }) {
             <RefreshCw size={28} className="animate-spin mx-auto text-emerald-500 mb-3" />
             <p className="text-sm font-semibold">Loading orders register...</p>
           </div>
-        ) : paginatedOrders.length === 0 ? (
-          <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-3xl p-12 text-center">
-            <Receipt className="w-12 h-12 text-stone-300 dark:text-stone-600 mx-auto mb-3" />
+        ) : error && orders.length === 0 ? (
+          <div
+            role="alert"
+            className="bg-white dark:bg-[#10141f] border border-rose-200 dark:border-rose-500/30 rounded-3xl p-10 text-center space-y-3"
+          >
+            <AlertCircle className="w-12 h-12 text-rose-500 mx-auto" />
             <h3 className="text-base font-bold text-stone-900 dark:text-white">
-              No orders found matching criteria
+              Failed to load orders register
             </h3>
-            <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 max-w-sm mx-auto">
-              {hasActiveFilters
-                ? "Try clearing filters or adjusting your date range."
-                : "No order records for this selected period."}
+            <p className="text-xs text-rose-600 dark:text-rose-400 max-w-md mx-auto">
+              {error}
             </p>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="mt-3 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition cursor-pointer"
+            <button
+              type="button"
+              onClick={() => fetchOrders(false)}
+              className="mt-2 inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
+            >
+              <RefreshCw size={14} />
+              <span>Retry</span>
+            </button>
+          </div>
+        ) : paginatedOrders.length === 0 ? (
+          <div className="space-y-3">
+            {error && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/30 rounded-2xl px-4 py-3 text-xs text-rose-700 dark:text-rose-300"
               >
-                Clear All Filters
-              </button>
+                <div className="flex items-center gap-2">
+                  <AlertCircle size={16} className="shrink-0" />
+                  <span className="font-semibold">{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchOrders(false)}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
             )}
+            <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-3xl p-12 text-center">
+              <Receipt className="w-12 h-12 text-stone-300 dark:text-stone-600 mx-auto mb-3" />
+              <h3 className="text-base font-bold text-stone-900 dark:text-white">
+                No orders found matching criteria
+              </h3>
+              <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 max-w-sm mx-auto">
+                {hasActiveFilters
+                  ? "Try clearing filters or adjusting your date range."
+                  : "No order records for this selected period."}
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="mt-3 min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition cursor-pointer"
+                >
+                  Clear All Filters
+                </button>
+              )}
+            </div>
           </div>
         ) : (
-          <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs table-auto">
+          <div className="space-y-3">
+            {error && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/30 rounded-2xl px-4 py-3 text-xs text-rose-700 dark:text-rose-300"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle size={16} className="shrink-0" />
+                  <span className="font-semibold">Refresh failed: {error}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => fetchOrders(false)}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setError("")}
+                    className="min-w-[36px] min-h-[36px] rounded-xl hover:bg-rose-100 dark:hover:bg-rose-900/40 flex items-center justify-center cursor-pointer"
+                    aria-label="Dismiss error"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl shadow-xs">
+              <div className="overflow-x-auto overflow-y-auto max-h-[72vh] rounded-t-2xl">
+                <table className="w-full text-left text-xs table-auto">
                 {/* Sticky Column Headers */}
                 <thead className="sticky top-0 z-10 bg-stone-100/95 dark:bg-[#151a28]/95 backdrop-blur-md border-b border-stone-200 dark:border-white/10 text-stone-600 dark:text-stone-400 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
@@ -1049,13 +1210,9 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 <tbody className="divide-y divide-stone-100 dark:divide-white/5">
                   {paginatedOrders.map((order) => {
                     const shortId = getShortOrderId(order);
-                    const fullOrderId = order.orderId || order._id.toString();
+                    const fullOrderId = order.orderId || String(order._id || "");
                     const op = getOperationalStatus(order);
-                    const isPickup =
-                      order.isPickup ||
-                      order.orderType === "pickup" ||
-                      order.address?.addressType === "Takeaway" ||
-                      order.address?.addressType === "pickup";
+                    const isPickup = isPickupOrder(order);
 
                     const isCopied = copySuccessId === fullOrderId;
                     const isRowMenuOpen = openMenuId === order._id;
@@ -1198,7 +1355,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                                 type="button"
                                 onClick={() => handleSettleCodCash(order._id)}
                                 disabled={updatingId === order._id}
-                                className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] shadow-xs cursor-pointer disabled:opacity-50"
+                                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] shadow-xs cursor-pointer disabled:opacity-50 whitespace-nowrap"
                                 title="Reconcile and settle driver collected cash"
                               >
                                 Settle COD
@@ -1209,96 +1366,48 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                             <button
                               type="button"
                               onClick={() => setReceiptOrder(order)}
-                              className="p-1.5 rounded-lg bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 transition cursor-pointer"
+                              className="min-w-[40px] min-h-[40px] rounded-xl bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 transition cursor-pointer flex items-center justify-center"
                               title="Print Thermal 80mm Receipt"
                               aria-label="Print Receipt"
                             >
-                              <Printer size={13} />
+                              <Printer size={15} />
                             </button>
 
                             {/* Contextual Action Menu Button */}
                             <div className="relative">
                               <button
                                 type="button"
-                                onClick={() => setOpenMenuId(isRowMenuOpen ? null : order._id)}
+                                onClick={(e) => {
+                                  if (isRowMenuOpen) {
+                                    closeRowMenu();
+                                    return;
+                                  }
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const estimatedHeight = 260;
+                                  const menuWidth = 192;
+                                  const openUpward =
+                                    window.innerHeight - rect.bottom < estimatedHeight &&
+                                    rect.top > estimatedHeight;
+                                  const rightOffset = Math.max(
+                                    8,
+                                    window.innerWidth - rect.right
+                                  );
+                                  const maxRight = Math.max(8, window.innerWidth - menuWidth - 8);
+                                  menuTriggerRef.current = e.currentTarget;
+                                  setMenuPosition({
+                                    right: Math.min(rightOffset, maxRight),
+                                    ...(openUpward
+                                      ? { bottom: window.innerHeight - rect.top + 4 }
+                                      : { top: rect.bottom + 4 }),
+                                  });
+                                  setOpenMenuId(order._id);
+                                }}
                                 className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-stone-100 dark:hover:bg-white/10 text-stone-600 dark:text-stone-300 transition cursor-pointer flex items-center justify-center"
                                 aria-label="Open Order Actions Menu"
+                                aria-expanded={isRowMenuOpen}
                               >
                                 <MoreVertical size={16} />
                               </button>
-
-                              {/* Dropdown Menu Popover */}
-                              {isRowMenuOpen && (
-                                <div
-                                  ref={menuRef}
-                                  className="absolute right-0 top-full mt-1 w-48 rounded-2xl bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 shadow-xl py-1.5 z-30 text-left"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setDrawerOrder(order);
-                                    }}
-                                    className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5 flex items-center gap-2.5 cursor-pointer font-medium"
-                                  >
-                                    <Eye size={15} className="text-emerald-500 shrink-0" />
-                                    <span>View Details</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setReceiptOrder(order);
-                                    }}
-                                    className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5 flex items-center gap-2.5 cursor-pointer font-medium"
-                                  >
-                                    <Printer size={15} className="text-blue-500 shrink-0" />
-                                    <span>Print Receipt Slip</span>
-                                  </button>
-
-                                  {!op.isCancelled && op.paymentState !== "paid" && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenMenuId(null);
-                                        setSettlingOrder(order);
-                                        setTenderedAmount((order.totalAmount || 0).toString());
-                                      }}
-                                      className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/20 font-bold flex items-center gap-2.5 cursor-pointer"
-                                    >
-                                      <CreditCard size={15} className="shrink-0" />
-                                      <span>Settle Bill</span>
-                                    </button>
-                                  )}
-
-                                  {!op.isCancelled && op.canSettleCodWithManager && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenMenuId(null);
-                                        handleSettleCodCash(order._id);
-                                      }}
-                                      className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/20 font-bold flex items-center gap-2.5 cursor-pointer"
-                                    >
-                                      <Banknote size={15} className="shrink-0" />
-                                      <span>Settle COD Cash</span>
-                                    </button>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      setOpenMenuId(null);
-                                      handleCopyOrderId(e, fullOrderId);
-                                    }}
-                                    className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5 flex items-center gap-2.5 cursor-pointer border-t border-stone-100 dark:border-white/5 font-medium"
-                                  >
-                                    <Copy size={15} className="shrink-0" />
-                                    <span>Copy Order ID</span>
-                                  </button>
-                                </div>
-                              )}
                             </div>
                           </div>
                         </td>
@@ -1310,7 +1419,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
             </div>
 
             {/* ── PAGINATION BAR ────────────────────────────────────────── */}
-            <div className="bg-stone-50 dark:bg-white/5 border-t border-stone-200 dark:border-white/10 px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs sm:text-sm">
+            <div className="bg-stone-50 dark:bg-white/5 border-t border-stone-200 dark:border-white/10 rounded-b-2xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs sm:text-sm">
               <span className="text-stone-500 font-mono">
                 Showing {processedOrders.length === 0 ? 0 : (page - 1) * pageSize + 1} to{" "}
                 {Math.min(page * pageSize, processedOrders.length)} of {processedOrders.length} records
@@ -1363,12 +1472,105 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               </div>
             </div>
           </div>
+          </div>
         )}
       </div>
 
+      {/* ── FIXED ROW ACTION MENU (Unclipped outside scroll container) ── */}
+      {openMenuId && menuPosition && (() => {
+        const menuOrder = paginatedOrders.find((o) => o._id === openMenuId);
+        if (!menuOrder) return null;
+        const menuOp = getOperationalStatus(menuOrder);
+        const menuFullOrderId = menuOrder.orderId || String(menuOrder._id || "");
+        return (
+          <div
+            ref={menuRef}
+            style={{
+              position: "fixed",
+              right: `${menuPosition.right}px`,
+              ...(menuPosition.top !== undefined
+                ? { top: `${menuPosition.top}px` }
+                : { bottom: `${menuPosition.bottom}px` }),
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-48 rounded-2xl bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 shadow-xl py-1.5 z-[60] text-left no-print print:hidden"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                closeRowMenu();
+                setDrawerOrder(menuOrder);
+              }}
+              className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5 flex items-center gap-2.5 cursor-pointer font-medium"
+            >
+              <Eye size={15} className="text-emerald-500 shrink-0" />
+              <span>View Details</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                closeRowMenu();
+                setReceiptOrder(menuOrder);
+              }}
+              className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5 flex items-center gap-2.5 cursor-pointer font-medium"
+            >
+              <Printer size={15} className="text-blue-500 shrink-0" />
+              <span>Print Receipt Slip</span>
+            </button>
+
+            {!menuOp.isCancelled &&
+              menuOp.paymentState !== "paid" &&
+              menuOp.paymentState !== "refunded" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeRowMenu();
+                    setSettlingOrder(menuOrder);
+                    setTenderedAmount((menuOrder.totalAmount || 0).toString());
+                  }}
+                  className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/20 font-bold flex items-center gap-2.5 cursor-pointer"
+                >
+                  <CreditCard size={15} className="shrink-0" />
+                  <span>Settle Bill</span>
+                </button>
+              )}
+
+            {!menuOp.isCancelled && menuOp.canSettleCodWithManager && (
+              <button
+                type="button"
+                onClick={() => {
+                  closeRowMenu();
+                  handleSettleCodCash(menuOrder._id);
+                }}
+                className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/20 font-bold flex items-center gap-2.5 cursor-pointer"
+              >
+                <Banknote size={15} className="shrink-0" />
+                <span>Settle COD Cash</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                closeRowMenu();
+                handleCopyOrderId(e, menuFullOrderId);
+              }}
+              className="w-full min-h-[42px] px-3.5 py-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5 flex items-center gap-2.5 cursor-pointer border-t border-stone-100 dark:border-white/5 font-medium"
+            >
+              <Copy size={15} className="shrink-0" />
+              <span>Copy Order ID</span>
+            </button>
+          </div>
+        );
+      })()}
+
       {/* ── 4. ORDER DETAILS DRAWER (Requirement 4) ──────────────────── */}
       {drawerOrder && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200 order-details-drawer no-print print:hidden">
+        <div
+          onClick={() => setDrawerOrder(null)}
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200 order-details-drawer no-print print:hidden"
+        >
           <div
             className="w-full max-w-lg bg-white dark:bg-[#121624] border-l border-stone-200 dark:border-white/10 h-full shadow-2xl flex flex-col justify-between overflow-hidden animate-in slide-in-from-right duration-200"
             onClick={(e) => e.stopPropagation()}
@@ -1378,18 +1580,19 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="font-mono font-black text-stone-900 dark:text-white text-base">
-                    #{drawerOrder.orderId || drawerOrder._id.slice(-6).toUpperCase()}
+                    #{drawerOrder.orderId || String(drawerOrder._id || "").slice(-6).toUpperCase()}
                   </span>
                   <button
                     type="button"
-                    onClick={(e) => handleCopyOrderId(e, drawerOrder.orderId || drawerOrder._id.toString())}
-                    className="p-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 rounded"
+                    onClick={(e) => handleCopyOrderId(e, drawerOrder.orderId || String(drawerOrder._id || ""))}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 rounded-lg cursor-pointer"
                     title="Copy full order ID"
+                    aria-label="Copy full order ID"
                   >
-                    {copySuccessId === (drawerOrder.orderId || drawerOrder._id.toString()) ? (
-                      <Check size={13} className="text-emerald-500" />
+                    {copySuccessId === (drawerOrder.orderId || String(drawerOrder._id || "")) ? (
+                      <Check size={14} className="text-emerald-500" />
                     ) : (
-                      <Copy size={13} />
+                      <Copy size={14} />
                     )}
                   </button>
                   <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-stone-100 dark:bg-white/10 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-white/10">
@@ -1404,8 +1607,9 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               <button
                 type="button"
                 onClick={() => setDrawerOrder(null)}
-                className="p-1.5 rounded-xl text-stone-400 hover:text-stone-700 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-stone-400 hover:text-stone-700 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
                 title="Close Drawer (Esc)"
+                aria-label="Close Drawer"
               >
                 <X size={18} />
               </button>
@@ -1464,7 +1668,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                           type="button"
                           onClick={() => handleSettleCodCash(drawerOrder._id)}
                           disabled={updatingId === drawerOrder._id}
-                          className="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs transition cursor-pointer"
+                          className="w-full min-h-[44px] py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs transition cursor-pointer disabled:opacity-50"
                         >
                           Reconcile & Settle COD Cash with Manager
                         </button>
@@ -1552,7 +1756,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               </div>
 
               {/* Delivery Driver & Handover Verification */}
-              {drawerOrder.orderType !== "pickup" && (
+              {!isPickupOrder(drawerOrder) && (
                 <div className="space-y-2">
                   <h4 className="font-black text-stone-900 dark:text-white text-xs uppercase tracking-wider">
                     Assigned Dispatch Partner
@@ -1626,7 +1830,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               <button
                 type="button"
                 onClick={() => setReceiptOrder(drawerOrder)}
-                className="flex-1 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 dark:bg-white dark:hover:bg-stone-100 text-white dark:text-stone-900 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 dark:bg-white dark:hover:bg-stone-100 text-white dark:text-stone-900 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <Printer size={14} />
                 <span>Print Tax Receipt Slip</span>
@@ -1634,7 +1838,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               <button
                 type="button"
                 onClick={() => setDrawerOrder(null)}
-                className="px-4 py-2 rounded-xl bg-stone-200 dark:bg-white/10 text-stone-700 dark:text-stone-300 font-bold text-xs cursor-pointer hover:bg-stone-300 dark:hover:bg-white/20"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-stone-200 dark:bg-white/10 text-stone-700 dark:text-stone-300 font-bold text-xs cursor-pointer hover:bg-stone-300 dark:hover:bg-white/20"
               >
                 Close
               </button>
@@ -1645,18 +1849,26 @@ export default function CashierWorkspace({ restaurantName = "" }) {
 
       {/* ── 5. SETTLEMENT MODAL (Cash Calculator) ──────────────────────── */}
       {settlingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs pos-calculator-modal no-print print:hidden">
-          <div className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+        <div
+          onClick={() => setSettlingOrder(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs pos-calculator-modal no-print print:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-200 dark:border-white/10">
               <div className="flex items-center gap-2">
                 <Receipt className="text-emerald-500 w-5 h-5" />
                 <h3 className="font-extrabold text-base text-stone-900 dark:text-white">
-                  Settle Bill #{getShortOrderId(settlingOrder)}
+                  Settle Bill {getShortOrderId(settlingOrder)}
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setSettlingOrder(null)}
-                className="text-stone-400 hover:text-stone-600 dark:hover:text-white p-1 cursor-pointer"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-stone-400 hover:text-stone-600 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-white/10 cursor-pointer"
+                aria-label="Close settlement modal"
               >
                 <X size={18} />
               </button>
@@ -1683,7 +1895,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                       key={m}
                       type="button"
                       onClick={() => setSelectedMethod(m)}
-                      className={`p-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      className={`min-h-[40px] p-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
                         selectedMethod === m
                           ? "bg-emerald-600 text-white border-emerald-600"
                           : "bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-white/10"
@@ -1705,7 +1917,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                     type="number"
                     value={tenderedAmount}
                     onChange={(e) => setTenderedAmount(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-sm font-black text-stone-900 dark:text-white font-mono outline-none"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-stone-100 dark:bg-white/5 border border-stone-200 dark:border-white/10 text-sm font-black text-stone-900 dark:text-white font-mono outline-none"
                   />
                   <div className="flex justify-between items-center text-xs font-bold p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 border border-emerald-500/20">
                     <span>Change Due to Customer:</span>
@@ -1719,7 +1931,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               <button
                 type="button"
                 onClick={() => setSettlingOrder(null)}
-                className="flex-1 py-2.5 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold text-xs cursor-pointer"
+                className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold text-xs cursor-pointer"
               >
                 Cancel
               </button>
@@ -1727,7 +1939,7 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 type="button"
                 onClick={() => handleSettlePayment(settlingOrder._id, selectedMethod)}
                 disabled={updatingId === settlingOrder._id}
-                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition cursor-pointer disabled:opacity-50"
+                className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition cursor-pointer disabled:opacity-50"
               >
                 {updatingId === settlingOrder._id ? "Settling..." : "Confirm Settlement"}
               </button>
@@ -1738,8 +1950,14 @@ export default function CashierWorkspace({ restaurantName = "" }) {
 
       {/* ── 6. PROFESSIONAL THERMAL RECEIPT MODAL ─────────────────────── */}
       {receiptOrder && (
-        <div className="pos-receipt-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto">
-          <div className="pos-receipt-modal relative bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-5 sm:p-6 max-w-md w-full shadow-2xl my-auto space-y-4">
+        <div
+          onClick={() => setReceiptOrder(null)}
+          className="pos-receipt-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="pos-receipt-modal relative bg-white dark:bg-[#121624] border border-stone-200 dark:border-white/10 rounded-3xl p-5 sm:p-6 max-w-md w-full shadow-2xl my-auto space-y-4"
+          >
             <div className="no-print print:hidden flex items-center justify-between pb-3 border-b border-stone-200 dark:border-white/10">
               <div className="flex items-center gap-2">
                 <Printer className="text-emerald-500 w-5 h-5" />
@@ -1754,17 +1972,18 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
                   title="Print Thermal Receipt (Ctrl + P)"
                 >
-                  <Printer size={13} />
+                  <Printer size={14} />
                   <span>Print</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setReceiptOrder(null)}
-                  className="p-1.5 rounded-xl text-stone-400 hover:text-stone-700 dark:hover:text-white transition cursor-pointer"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-stone-400 hover:text-stone-700 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-white/10 transition cursor-pointer"
                   title="Close (Esc)"
+                  aria-label="Close receipt preview"
                 >
                   <X size={18} />
                 </button>
@@ -1780,20 +1999,21 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                   ? `${restInfo.address.street}${restInfo.address.city ? `, ${restInfo.address.city}` : ""}`
                   : (restInfo.address?.addressLine1 || "");
                 const restPhone = restInfo.phone || "";
-                const restGstin = restInfo.gstin || "33AAAAA0000A1Z5";
-                const restFssai = restInfo.fssai || "12423008000123";
+                const restGstin = restInfo.gstin || "";
+                const restFssai = restInfo.fssai || "";
 
                 const itemsSubtotal = (receiptOrder.items || []).reduce(
                   (sum, it) => sum + (it.price || 0) * (it.quantity || 1),
                   0
                 );
-                const recordedTax = receiptOrder.tax ?? Math.round(itemsSubtotal * 0.05 * 100) / 100;
+                const recordedTax = Number(receiptOrder.tax ?? 0);
                 const cgst = (recordedTax / 2).toFixed(2);
                 const sgst = (recordedTax / 2).toFixed(2);
-                const deliveryFee = receiptOrder.deliveryFee ?? (receiptOrder.orderType === "delivery" ? 40 : 0);
-                const packagingFee = receiptOrder.packagingFee ?? 15;
-                const discount = receiptOrder.discount || 0;
+                const deliveryFee = Number(receiptOrder.deliveryFee ?? 0);
+                const packagingFee = Number(receiptOrder.packagingFee ?? 0);
+                const discount = Number(receiptOrder.discount ?? 0);
                 const op = getOperationalStatus(receiptOrder);
+                const safeReceiptId = String(receiptOrder.orderId || receiptOrder._id || "");
 
                 const custName = receiptOrder.address?.fullName || receiptOrder.user?.name || "Walk-in Guest";
                 const custPhone = receiptOrder.address?.phone || receiptOrder.user?.phone || receiptOrder.phone || "—";
@@ -1815,11 +2035,13 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                         OFFICIAL TAX INVOICE & CASH MEMO
                       </div>
                       {restAddress && <p className="text-[10px] text-stone-500">{restAddress}</p>}
-                      <div className="text-[9px] text-stone-500 flex flex-wrap justify-center gap-x-2">
-                        {restPhone && <span>Tel: {restPhone}</span>}
-                        <span>GSTIN: {restGstin}</span>
-                        <span>FSSAI: {restFssai}</span>
-                      </div>
+                      {(restPhone || restGstin || restFssai) && (
+                        <div className="text-[9px] text-stone-500 flex flex-wrap justify-center gap-x-2">
+                          {restPhone && <span>Tel: {restPhone}</span>}
+                          {restGstin && <span>GSTIN: {restGstin}</span>}
+                          {restFssai && <span>FSSAI: {restFssai}</span>}
+                        </div>
+                      )}
                     </div>
 
                     <div className="border-b border-dashed border-stone-400 my-2" />
@@ -1828,13 +2050,13 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                       <div className="flex justify-between">
                         <span className="font-semibold text-stone-500">Invoice No:</span>
                         <span className="font-bold text-black font-mono">
-                          INV-{(receiptOrder.orderId || receiptOrder._id).slice(-8).toUpperCase()}
+                          INV-{safeReceiptId.slice(-8).toUpperCase()}
                         </span>
                       </div>
                       <div className="flex justify-between">
                         <span className="font-semibold text-stone-500">Order ID:</span>
                         <span className="font-bold text-black font-mono">
-                          #{receiptOrder.orderId || receiptOrder._id.slice(-6).toUpperCase()}
+                          #{receiptOrder.orderId || String(receiptOrder._id || "").slice(-6).toUpperCase()}
                         </span>
                       </div>
                       <div className="flex justify-between">
@@ -1910,14 +2132,18 @@ export default function CashierWorkspace({ restaurantName = "" }) {
                         <span>Items Subtotal:</span>
                         <span className="font-mono">₹{itemsSubtotal.toFixed(2)}</span>
                       </div>
-                      <div className="flex justify-between text-[10px] text-stone-500">
-                        <span>CGST (2.5%):</span>
-                        <span className="font-mono">₹{cgst}</span>
-                      </div>
-                      <div className="flex justify-between text-[10px] text-stone-500">
-                        <span>SGST (2.5%):</span>
-                        <span className="font-mono">₹{sgst}</span>
-                      </div>
+                      {recordedTax > 0 && (
+                        <>
+                          <div className="flex justify-between text-[10px] text-stone-500">
+                            <span>CGST (2.5%):</span>
+                            <span className="font-mono">₹{cgst}</span>
+                          </div>
+                          <div className="flex justify-between text-[10px] text-stone-500">
+                            <span>SGST (2.5%):</span>
+                            <span className="font-mono">₹{sgst}</span>
+                          </div>
+                        </>
+                      )}
                       {deliveryFee > 0 && (
                         <div className="flex justify-between text-[10px]">
                           <span>Delivery Charge:</span>
@@ -1993,14 +2219,14 @@ export default function CashierWorkspace({ restaurantName = "" }) {
               <button
                 type="button"
                 onClick={() => setReceiptOrder(null)}
-                className="flex-1 py-2.5 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold text-xs"
+                className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-stone-100 dark:bg-white/5 text-stone-700 dark:text-stone-300 font-bold text-xs cursor-pointer"
               >
                 Close Preview
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Printer size={14} />
                 <span>Print Slip</span>

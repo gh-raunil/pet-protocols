@@ -1,12 +1,21 @@
+import Script from "next/script";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import Providers from "./providers";
 import { ThemeProvider } from "../components/ui/ThemeProvider";
-import { ThemeScript } from "../components/ui/ThemeScript";
+import { themeScriptContent } from "../components/ui/ThemeScript";
 import AppShell from "../components/layout/AppShell";
 import AdminServiceWorkerRegister from "../components/pwa/AdminServiceWorkerRegister";
 import RichToaster from "../components/ui/RichToaster";
 import "./globals.css";
 
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-plus-jakarta",
+});
+
 export const metadata = {
+  manifest: "/manifest.webmanifest",
   title: {
     default: "पेट Protocols — Restaurant Management & Kitchen OS",
     template: "%s | पेट Protocols Restaurant Portal",
@@ -25,11 +34,11 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <head>
-        <ThemeScript />
-      </head>
+    <html lang="en" className={plusJakartaSans.variable} suppressHydrationWarning>
       <body className="min-h-screen antialiased bg-[var(--bg-main)] text-[var(--text-main)] font-jakarta" suppressHydrationWarning>
+        <Script id="admin-theme-initializer" strategy="beforeInteractive">
+          {themeScriptContent}
+        </Script>
         <ThemeProvider>
           <Providers>
             <AdminServiceWorkerRegister />

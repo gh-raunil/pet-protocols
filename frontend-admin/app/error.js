@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useTransition } from "react";
+import React, { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, RotateCcw, Home, RefreshCw } from "lucide-react";
@@ -11,7 +11,7 @@ function sanitizeError(err) {
   const sanitized = rawMsg
     .replace(/(bearer\s+)[a-zA-Z0-9_\-\.]+/gi, "$1[REDACTED]")
     .replace(/([?&](token|key|secret|auth|password|apiKey)=)[^&]+/gi, "$1[REDACTED]")
-    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,7}\b/g, "[EMAIL]");
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,7}\b/g, "[EMAIL]");
 
   return {
     message: sanitized,
@@ -24,7 +24,17 @@ export default function Error({ error, reset }) {
   const [isPending, startTransition] = useTransition();
   const [retryCount, setRetryCount] = useState(0);
   const [isRetrying, setIsRetrying] = useState(false);
+  const retryTimerRef = useRef(null);
   const [sanitizedError, setSanitizedError] = useState({ message: "An unexpected workspace error occurred.", digest: null });
+
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const safeInfo = sanitizeError(error);
@@ -60,8 +70,12 @@ export default function Error({ error, reset }) {
       reset();
     });
 
-    setTimeout(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+    }
+    retryTimerRef.current = setTimeout(() => {
       setIsRetrying(false);
+      retryTimerRef.current = null;
     }, 650);
   };
 
@@ -78,26 +92,32 @@ export default function Error({ error, reset }) {
     <main
       role="alert"
       aria-live="assertive"
-      className="min-h-screen bg-[var(--bg-main,#0d0f12)] text-[var(--text-main,#f3f4f6)] flex flex-col items-center justify-center px-4 sm:px-6 text-center pt-20 pb-16 transition-colors"
+      className="min-h-[70vh] bg-stone-50 dark:bg-[#0d0f12] text-stone-900 dark:text-[#f3f4f6] flex flex-col items-center justify-center px-4 sm:px-6 text-center py-12 transition-colors"
     >
-      <div className="max-w-md w-full bg-[var(--bg-card,#13161c)] border border-[var(--border-color,#20242e)] rounded-3xl p-7 sm:p-8 shadow-2xl space-y-5">
+      <div className="max-w-md w-full bg-white dark:bg-[#13161c] border border-stone-200 dark:border-[#20242e] rounded-3xl p-7 sm:p-8 shadow-2xl space-y-5">
         <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500 flex items-center justify-center mx-auto shadow-inner">
           <AlertCircle size={28} />
         </div>
 
         <div className="space-y-2">
-          <h1 className="text-xl sm:text-2xl font-black text-[var(--text-main,#f3f4f6)] tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-[#f3f4f6] tracking-tight">
             Kitchen Console Error
           </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-muted,#9ca3af)] leading-relaxed">
+          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
             {isExhausted
-              ? "The workspace view encountered recurring issues. A fresh console reload will re-synchronize live kitchen states."
-              : "An unexpected issue interrupted this console view. Live operations continue running in the background."}
+              ? "The workspace view encountered recurring errors. Reload the console to re-sync live kitchen data."
+              : "Something went wrong while rendering this console view. Try again or reload if the issue persists."}
           </p>
 
+          {sanitizedError.message && (
+            <p className="text-xs text-stone-700 dark:text-stone-300 bg-stone-100 dark:bg-[#181c24] border border-stone-200 dark:border-[#20242e] rounded-xl px-3 py-2 break-words">
+              {sanitizedError.message}
+            </p>
+          )}
+
           {sanitizedError.digest && (
-            <p className="text-[11px] font-mono text-[var(--text-muted,#9ca3af)] opacity-80 pt-1">
-              Ref: <span className="text-[var(--brand-accent,#ff5500)]">{sanitizedError.digest}</span>
+            <p className="text-[11px] font-mono text-stone-500 dark:text-stone-400 pt-1">
+              Ref: <span className="text-[var(--brand-accent,#f97316)]">{sanitizedError.digest}</span>
             </p>
           )}
         </div>
@@ -107,7 +127,7 @@ export default function Error({ error, reset }) {
             <button
               type="button"
               onClick={handleHardReload}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[var(--brand-accent,#ff5500)] text-white text-xs font-bold hover:opacity-90 transition shadow-md shadow-[var(--brand-accent,#ff5500)]/20 active:scale-95 cursor-pointer min-h-[44px]"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[var(--brand-accent,#f97316)] text-white text-xs font-bold hover:opacity-90 transition shadow-md active:scale-95 cursor-pointer min-h-[44px]"
             >
               <RefreshCw size={14} />
               <span>Hard Reload Console</span>
@@ -118,7 +138,7 @@ export default function Error({ error, reset }) {
               onClick={handleRetry}
               disabled={isLoading}
               aria-label="Retry loading workspace"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[var(--brand-accent,#ff5500)] text-white text-xs font-bold hover:opacity-90 transition shadow-md shadow-[var(--brand-accent,#ff5500)]/20 disabled:opacity-60 disabled:cursor-not-allowed active:scale-95 cursor-pointer min-h-[44px]"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[var(--brand-accent,#f97316)] text-white text-xs font-bold hover:opacity-90 transition shadow-md disabled:opacity-60 disabled:cursor-not-allowed active:scale-95 cursor-pointer min-h-[44px]"
             >
               <RotateCcw size={14} className={isLoading ? "animate-spin" : ""} />
               <span>{isLoading ? "Retrying..." : retryCount > 0 ? `Retry (${retryCount}/2)` : "Try Again"}</span>
@@ -127,7 +147,7 @@ export default function Error({ error, reset }) {
 
           <Link
             href="/dashboard"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[var(--bg-sub,#181c24)] border border-[var(--border-color,#20242e)] text-[var(--text-main,#f3f4f6)] text-xs font-semibold hover:border-[var(--brand-accent,#ff5500)]/40 hover:text-[var(--brand-accent,#ff5500)] transition active:scale-95 min-h-[44px]"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-stone-100 dark:bg-[#181c24] border border-stone-200 dark:border-[#20242e] text-stone-800 dark:text-[#f3f4f6] text-xs font-semibold hover:border-[var(--brand-accent,#f97316)]/40 hover:text-[var(--brand-accent,#f97316)] transition active:scale-95 min-h-[44px]"
           >
             <Home size={14} />
             <span>Dashboard</span>
@@ -135,7 +155,7 @@ export default function Error({ error, reset }) {
         </div>
 
         {retryCount > 0 && !isExhausted && (
-          <p className="text-[11px] text-[var(--text-muted,#9ca3af)] font-medium pt-1">
+          <p className="text-[11px] text-stone-500 dark:text-stone-400 font-medium pt-1">
             Attempt {retryCount} of 2 • Auto-reload initiates on 3rd attempt
           </p>
         )}

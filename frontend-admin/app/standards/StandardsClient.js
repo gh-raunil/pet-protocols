@@ -16,7 +16,7 @@ import FeatureGuard from "@/components/auth/FeatureGuard";
 
 export default function StandardsClient() {
   const router = useRouter();
-  const { data: session, status } = useSession();
+  const { status } = useSession();
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -71,7 +71,7 @@ export default function StandardsClient() {
 
           <Link
             href="/orders"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition shadow-xs w-fit active:scale-95"
+            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition shadow-xs w-fit active:scale-95"
           >
             <span>Open Orders</span>
             <ArrowRight size={13} />
@@ -85,7 +85,7 @@ export default function StandardsClient() {
             return (
               <div
                 key={idx}
-                className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl p-6 shadow-xs flex flex-col justify-between hover:border-orange-500/30 transition"
+                className="bg-white dark:bg-stone-900 border border-stone-200/90 dark:border-white/10 rounded-2xl p-6 shadow-xs flex flex-col justify-between hover:border-orange-500/30 transition"
               >
                 <div>
                   <div className="flex items-center justify-between mb-4">
@@ -109,7 +109,7 @@ export default function StandardsClient() {
                   </p>
                 </div>
 
-                <div className="mt-5 pt-3 border-t border-stone-100 dark:border-white/5 flex items-center justify-between text-[11px] text-stone-400 font-medium">
+                <div className="mt-5 pt-3 border-t border-stone-100 dark:border-white/5 flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400 font-medium">
                   <span>Verified in Quality Audits</span>
                   <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Active SOP</span>
                 </div>

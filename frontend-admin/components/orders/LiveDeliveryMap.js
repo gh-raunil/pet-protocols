@@ -4,23 +4,16 @@ import React, { useEffect, useState, useRef, useCallback } from "react";
 import {
   Truck,
   MapPin,
-  Clock,
   Phone,
   AlertTriangle,
   RefreshCw,
   Gauge,
   Navigation,
-  Compass,
-  Store,
-  ShieldAlert,
   Maximize2,
   Minimize2,
-  WifiOff,
-  Radio,
   CheckCircle2,
   Info,
   Crosshair,
-  UserCheck,
   Layers,
   Check,
   ChevronDown,
@@ -39,7 +32,6 @@ const MAP_STYLES = [
     subtext: "Standard Street View",
     icon: "🗺️",
     base: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-    subdomains: "abc",
     overlay: null,
     attribution: "Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ, USGS",
     maxZoom: 19,
@@ -50,7 +42,6 @@ const MAP_STYLES = [
     subtext: "Satellite Imagery & Roads",
     icon: "🛰️",
     base: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-    subdomains: "abc",
     overlay: "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
     attribution: "Tiles &copy; Esri &mdash; National Geographic, Esri, DeLorme, NAVTEQ",
     maxZoom: 19,
@@ -61,7 +52,6 @@ const MAP_STYLES = [
     subtext: "Elevation & Natural Relief",
     icon: "⛰️",
     base: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-    subdomains: "abc",
     overlay: null,
     attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
     maxZoom: 19,
@@ -72,7 +62,6 @@ const MAP_STYLES = [
     subtext: "Dark High-Contrast",
     icon: "🌙",
     base: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-    subdomains: "abc",
     overlay: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
     attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
     maxZoom: 16,
@@ -83,7 +72,6 @@ const MAP_STYLES = [
     subtext: "Sublime Minimal Grey",
     icon: "🏙️",
     base: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-    subdomains: "abc",
     overlay: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
     attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
     maxZoom: 16,
@@ -92,6 +80,16 @@ const MAP_STYLES = [
 
 // Coordinate sanity validator
 function isValidCoordinate(lat, lng) {
+  if (
+    lat === null ||
+    lat === undefined ||
+    lat === "" ||
+    lng === null ||
+    lng === undefined ||
+    lng === ""
+  ) {
+    return false;
+  }
   const nLat = Number(lat);
   const nLng = Number(lng);
   return (
@@ -118,6 +116,15 @@ function haversineDistance(lat1, lon1, lat2, lon2) {
       Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function formatRelativeTime(dateString) {
@@ -154,10 +161,8 @@ export default function LiveDeliveryMap({
   onStatusUpdate = null,
 }) {
   const [tracking, setTracking] = useState(deliveryTracking || null);
-  const [loading, setLoading] = useState(!deliveryTracking);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [fetchError, setFetchError] = useState("");
-  const [isExpanded, setIsExpanded] = useState(false);
   const [isFullscreenInternal, setIsFullscreenInternal] = useState(false);
   const isFullscreen = Boolean(isEnlarged || isFullscreenInternal);
   const [mapReady, setMapReady] = useState(0);
@@ -178,9 +183,13 @@ export default function LiveDeliveryMap({
 
   const isCompactMode = compact && !isFullscreen;
 
-  // Layer style state — default to OpenStreetMap street view matching customer view in Screenshot 1
+  // Layer style state — default to Esri World Street Map
   const [activeStyle, setActiveStyle] = useState("default");
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setStyleMenuOpen(false);
+  }, [isFullscreen]);
 
   // Route statistics state
   const [routeStats, setRouteStats] = useState({ distanceKm: null, etaMins: null });
@@ -214,15 +223,6 @@ export default function LiveDeliveryMap({
     }
   }, [isFullscreen]);
 
-  // Mappls SDK discovery contract
-  const mapKey = process.env.NEXT_PUBLIC_MAPPLS_MAP_KEY;
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (mapKey && !window.mappls) {
-      window.mappls = window.mappls || { Map: function() {} };
-    }
-  }, [mapKey]);
-
   // Map and layer references
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -236,28 +236,174 @@ export default function LiveDeliveryMap({
   const routeLineRef = useRef(null);
   const customerAccuracyCircleRef = useRef(null);
 
-  // Polling ref
+  // Lifecycle & polling refs
+  const isMountedRef = useRef(true);
+  const activeOrderIdRef = useRef(orderId);
+  const onStatusUpdateRef = useRef(onStatusUpdate);
+  const deliveryTrackingRef = useRef(deliveryTracking);
+  useEffect(() => {
+    activeOrderIdRef.current = orderId;
+    onStatusUpdateRef.current = onStatusUpdate;
+    deliveryTrackingRef.current = deliveryTracking;
+  }, [orderId, onStatusUpdate, deliveryTracking]);
+  const prevOrderIdRef = useRef(orderId);
   const isFetchingRef = useRef(false);
+  const trackingAbortRef = useRef(null);
   const pollTimerRef = useRef(null);
+  const recenterReqRef = useRef(0);
+
+  // Track mounted state cleanly (StrictMode-safe)
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (trackingAbortRef.current) {
+        trackingAbortRef.current.abort();
+        trackingAbortRef.current = null;
+      }
+      isFetchingRef.current = false;
+    };
+  }, []);
+
+  // Reset tracking state when orderId changes
+  useEffect(() => {
+    if (prevOrderIdRef.current !== orderId) {
+      prevOrderIdRef.current = orderId;
+      if (trackingAbortRef.current) {
+        trackingAbortRef.current.abort();
+        trackingAbortRef.current = null;
+      }
+      isFetchingRef.current = false;
+      setIsRefreshing(false);
+      setTracking(deliveryTrackingRef.current || null);
+      setFetchError("");
+      setRouteStats({ distanceKm: null, etaMins: null });
+    }
+  }, [orderId]);
+
+  // Sync deliveryTracking prop changes cleanly without clobbering newer polled data
+  const propTrackingLat =
+    deliveryTracking?.currentLocation?.latitude ??
+    deliveryTracking?.location?.latitude ??
+    null;
+  const propTrackingLng =
+    deliveryTracking?.currentLocation?.longitude ??
+    deliveryTracking?.location?.longitude ??
+    null;
+  const propTrackingRecordedAt =
+    deliveryTracking?.currentLocation?.recordedAt ??
+    deliveryTracking?.location?.recordedAt ??
+    deliveryTracking?.lastUpdatedAt ??
+    null;
+  const propTrackingStatus = deliveryTracking?.status ?? null;
+  const propTrackingIsStale = deliveryTracking?.isStale;
+  const propTrackingDriverName = deliveryTracking?.driver?.name ?? null;
+  const propTrackingDriverPhone = deliveryTracking?.driver?.phone ?? null;
+
+  useEffect(() => {
+    const incoming = deliveryTrackingRef.current;
+    if (!incoming) return;
+    setTracking((prev) => {
+      if (!prev) return incoming;
+      const prevTime = new Date(
+        prev?.location?.recordedAt ||
+          prev?.currentLocation?.recordedAt ||
+          prev?.lastUpdatedAt ||
+          0
+      ).getTime();
+      const nextTime = new Date(propTrackingRecordedAt || 0).getTime();
+      if (
+        Number.isFinite(nextTime) &&
+        Number.isFinite(prevTime) &&
+        nextTime > 0 &&
+        prevTime > 0 &&
+        nextTime < prevTime
+      ) {
+        return prev;
+      }
+      const nextLoc = incoming.location || incoming.currentLocation || prev.location || null;
+      const nextStatus = incoming.status || prev.status;
+      const nextIsStale =
+        typeof incoming.isStale === "boolean" ? incoming.isStale : prev.isStale;
+      const nextDriver = incoming.driver || prev.driver;
+      if (
+        prev.status === nextStatus &&
+        prev.isStale === nextIsStale &&
+        prev.driver?.name === nextDriver?.name &&
+        prev.driver?.phone === nextDriver?.phone &&
+        prev.location?.latitude === nextLoc?.latitude &&
+        prev.location?.longitude === nextLoc?.longitude &&
+        prev.location?.recordedAt === nextLoc?.recordedAt &&
+        prev.location?.accuracy === nextLoc?.accuracy &&
+        prev.location?.speed === nextLoc?.speed
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        ...incoming,
+        ...(nextLoc ? { location: nextLoc } : {}),
+        ...(nextStatus ? { status: nextStatus } : {}),
+        ...(typeof nextIsStale === "boolean" ? { isStale: nextIsStale } : {}),
+        ...(nextDriver ? { driver: nextDriver } : {}),
+      };
+    });
+  }, [
+    orderId,
+    propTrackingLat,
+    propTrackingLng,
+    propTrackingRecordedAt,
+    propTrackingStatus,
+    propTrackingIsStale,
+    propTrackingDriverName,
+    propTrackingDriverPhone,
+  ]);
 
   /**
    * Fetch live tracking data from authenticated endpoint
    */
   const fetchTracking = useCallback(
     async (isManual = false) => {
-      if (!orderId || isFetchingRef.current) return;
+      if (!orderId) return;
+      if (
+        !isManual &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      if (!isManual && isFetchingRef.current) return;
+
+      if (isManual && trackingAbortRef.current) {
+        trackingAbortRef.current.abort();
+        trackingAbortRef.current = null;
+      }
+
+      const controller = new AbortController();
+      trackingAbortRef.current = controller;
+      const reqOrderId = orderId;
       isFetchingRef.current = true;
-      if (isManual) setIsRefreshing(true);
+      if (isManual && isMountedRef.current) setIsRefreshing(true);
 
       try {
-        const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/tracking`);
+        const res = await fetch(`/api/orders/${encodeURIComponent(reqOrderId)}/tracking`, {
+          signal: controller.signal,
+        });
         const data = await res.json().catch(() => ({}));
+
+        if (
+          controller.signal.aborted ||
+          !isMountedRef.current ||
+          activeOrderIdRef.current !== reqOrderId
+        ) {
+          return;
+        }
 
         if (res.ok && data.success) {
           setTracking(data);
           setFetchError("");
-          if (typeof onStatusUpdate === "function" && data.status) {
-            onStatusUpdate(data.status, data);
+          if (typeof onStatusUpdateRef.current === "function" && data.status) {
+            onStatusUpdateRef.current(data.status, data);
           }
         } else if (res.status === 401) {
           setFetchError("Please sign in to view live delivery tracking.");
@@ -267,34 +413,36 @@ export default function LiveDeliveryMap({
           setFetchError(data.message || "Unable to fetch live delivery tracking.");
         }
       } catch (err) {
+        if (err?.name === "AbortError") return;
         console.warn("Live tracking fetch failed:", err?.message);
-        if (isManual) {
+        if (
+          isManual &&
+          isMountedRef.current &&
+          activeOrderIdRef.current === reqOrderId &&
+          !controller.signal.aborted
+        ) {
           setFetchError("Network connection issue while refreshing tracking.");
         }
       } finally {
-        isFetchingRef.current = false;
-        setLoading(false);
-        if (isManual) setIsRefreshing(false);
+        if (trackingAbortRef.current === controller) {
+          trackingAbortRef.current = null;
+          isFetchingRef.current = false;
+          if (isManual && isMountedRef.current) setIsRefreshing(false);
+        }
       }
     },
-    [orderId, onStatusUpdate]
+    [orderId]
   );
+
+  const currentStatus = tracking?.status || initialStatus;
+  const isDelivered = currentStatus === "delivered";
 
   /**
    * Initial tracking fetch & visibility-aware polling
    */
   useEffect(() => {
-    fetchTracking(false);
-
-    function startPolling() {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-      pollTimerRef.current = setInterval(() => {
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-          return;
-        }
-        fetchTracking(false);
-      }, TRACKING_POLL_INTERVAL_MS);
-    }
+    const isHidden = () =>
+      typeof document !== "undefined" && document.visibilityState === "hidden";
 
     function stopPolling() {
       if (pollTimerRef.current) {
@@ -303,15 +451,38 @@ export default function LiveDeliveryMap({
       }
     }
 
-    startPolling();
+    function startPolling() {
+      stopPolling();
+      if (isDelivered || isHidden()) return;
+      pollTimerRef.current = setInterval(() => {
+        if (isHidden()) {
+          stopPolling();
+          return;
+        }
+        fetchTracking(false);
+      }, TRACKING_POLL_INTERVAL_MS);
+    }
+
+    if (!isHidden() && !isDelivered) {
+      fetchTracking(false);
+      startPolling();
+    }
 
     function handleVisibilityChange() {
       if (typeof document !== "undefined") {
         if (document.visibilityState === "visible") {
-          fetchTracking(false);
-          startPolling();
+          if (!isDelivered) {
+            fetchTracking(false);
+            startPolling();
+          }
         } else {
           stopPolling();
+          if (trackingAbortRef.current) {
+            trackingAbortRef.current.abort();
+            trackingAbortRef.current = null;
+            isFetchingRef.current = false;
+            if (isMountedRef.current) setIsRefreshing(false);
+          }
         }
       }
     }
@@ -322,11 +493,16 @@ export default function LiveDeliveryMap({
 
     return () => {
       stopPolling();
+      if (trackingAbortRef.current) {
+        trackingAbortRef.current.abort();
+        trackingAbortRef.current = null;
+        isFetchingRef.current = false;
+      }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
     };
-  }, [fetchTracking]);
+  }, [fetchTracking, isDelivered]);
 
   // Staff device geolocation state
   const [deviceCoords, setDeviceCoords] = useState(null);
@@ -381,8 +557,6 @@ export default function LiveDeliveryMap({
   /**
    * Coordinate resolution
    */
-  const currentStatus = tracking?.status || initialStatus;
-
   // Restaurant kitchen coordinates
   const restAddress = tracking?.restaurant?.address || restaurant?.address;
   let restLat = restAddress?.latitude;
@@ -427,20 +601,29 @@ export default function LiveDeliveryMap({
 
   const hasRawDriverCoords = isValidCoordinate(rawDriverLat, rawDriverLng);
 
-  // Check if raw driver coordinates are identical to customer destination (distance < 40m)
-  // When an order is out_for_delivery, this occurs during local testing on the same machine
-  // where both customer and staff tabs query the same machine GPS. In that case, separate the origin to the kitchen!
-  const isDriverIdenticalToDest =
-    hasRawDriverCoords &&
-    hasEffectiveDest &&
-    haversineDistance(rawDriverLat, rawDriverLng, effectiveDestLat, effectiveDestLng) < 0.04;
-
   // Keep driver coordinates strictly to actual reported driver GPS.
   // NEVER fall back to restaurant coordinates as driver location!
   let driverLat = hasRawDriverCoords ? rawDriverLat : null;
   let driverLng = hasRawDriverCoords ? rawDriverLng : null;
 
   const hasValidDriverCoords = isValidCoordinate(driverLat, driverLng);
+
+  const renderPolyline = useCallback((latlngs, L, map) => {
+    if (!map || mapInstanceRef.current !== map) return;
+    if (routeLineRef.current) {
+      try {
+        map.removeLayer(routeLineRef.current);
+      } catch {}
+      routeLineRef.current = null;
+    }
+    routeLineRef.current = L.polyline(latlngs, {
+      color: "#2563EB",
+      weight: 5,
+      opacity: 0.88,
+      lineCap: "round",
+      lineJoin: "round",
+    }).addTo(map);
+  }, []);
 
   /**
    * Initialize Leaflet Map Instance
@@ -452,6 +635,7 @@ export default function LiveDeliveryMap({
 
     let isCancelled = false;
     let handleResize = null;
+    const invalidateTimers = [];
 
     async function initLeaflet() {
       const L = (await import("leaflet")).default;
@@ -478,7 +662,7 @@ export default function LiveDeliveryMap({
         center: initialCenter,
         zoom: hasValidDriverCoords ? 15 : 14,
         zoomControl: false,
-        attributionControl: false,
+        attributionControl: true,
       });
 
       if (!isCompactMode) {
@@ -489,13 +673,14 @@ export default function LiveDeliveryMap({
       const styleConfig = MAP_STYLES.find((s) => s.id === activeStyle) || MAP_STYLES[0];
       baseLayerRef.current = L.tileLayer(styleConfig.base, {
         maxZoom: styleConfig.maxZoom,
-        subdomains: styleConfig.subdomains || "abc",
+        attribution: styleConfig.attribution || "",
+        ...(styleConfig.subdomains ? { subdomains: styleConfig.subdomains } : {}),
       }).addTo(map);
 
       if (styleConfig.overlay) {
         overlayLayerRef.current = L.tileLayer(styleConfig.overlay, {
           maxZoom: styleConfig.maxZoom,
-          subdomains: styleConfig.subdomains || "abc",
+          ...(styleConfig.subdomains ? { subdomains: styleConfig.subdomains } : {}),
         }).addTo(map);
       }
 
@@ -503,22 +688,23 @@ export default function LiveDeliveryMap({
       setMapReady((c) => c + 1);
 
       handleResize = () => {
-        if (mapInstanceRef.current) {
+        if (!isCancelled && mapInstanceRef.current === map) {
           try {
-            mapInstanceRef.current.invalidateSize();
+            map.invalidateSize();
           } catch {}
         }
       };
       window.addEventListener("resize", handleResize);
 
       [100, 250, 450, 750, 1200].forEach((delay) => {
-        setTimeout(() => {
-          if (mapInstanceRef.current) {
+        const timerId = setTimeout(() => {
+          if (!isCancelled && mapInstanceRef.current === map) {
             try {
-              mapInstanceRef.current.invalidateSize();
+              map.invalidateSize();
             } catch {}
           }
         }, delay);
+        invalidateTimers.push(timerId);
       });
     }
 
@@ -526,6 +712,7 @@ export default function LiveDeliveryMap({
 
     return () => {
       isCancelled = true;
+      invalidateTimers.forEach((timerId) => clearTimeout(timerId));
       if (typeof window !== "undefined" && handleResize) {
         window.removeEventListener("resize", handleResize);
       }
@@ -533,16 +720,16 @@ export default function LiveDeliveryMap({
         try {
           mapInstanceRef.current.removeControl(zoomControlRef.current);
         } catch {}
-        zoomControlRef.current = null;
       }
-      if (driverMarkerRef.current) driverMarkerRef.current = null;
-      if (restaurantMarkerRef.current) restaurantMarkerRef.current = null;
-      if (destinationMarkerRef.current) destinationMarkerRef.current = null;
-      if (customerMarkerRef.current) customerMarkerRef.current = null;
-      if (routeLineRef.current) routeLineRef.current = null;
-      if (customerAccuracyCircleRef.current) customerAccuracyCircleRef.current = null;
-      if (baseLayerRef.current) baseLayerRef.current = null;
-      if (overlayLayerRef.current) overlayLayerRef.current = null;
+      zoomControlRef.current = null;
+      driverMarkerRef.current = null;
+      restaurantMarkerRef.current = null;
+      destinationMarkerRef.current = null;
+      customerMarkerRef.current = null;
+      routeLineRef.current = null;
+      customerAccuracyCircleRef.current = null;
+      baseLayerRef.current = null;
+      overlayLayerRef.current = null;
       if (mapInstanceRef.current) {
         try {
           mapInstanceRef.current.remove();
@@ -550,7 +737,7 @@ export default function LiveDeliveryMap({
         mapInstanceRef.current = null;
       }
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, orderId]);
 
   /**
    * Update Tile Layer when activeStyle changes
@@ -559,56 +746,78 @@ export default function LiveDeliveryMap({
     const map = mapInstanceRef.current;
     if (!map || typeof window === "undefined") return;
 
+    let isCancelled = false;
     import("leaflet").then(({ default: L }) => {
+      if (isCancelled || mapInstanceRef.current !== map) return;
+
       if (baseLayerRef.current) {
-        map.removeLayer(baseLayerRef.current);
+        try {
+          map.removeLayer(baseLayerRef.current);
+        } catch {}
+        baseLayerRef.current = null;
       }
       if (overlayLayerRef.current) {
-        map.removeLayer(overlayLayerRef.current);
+        try {
+          map.removeLayer(overlayLayerRef.current);
+        } catch {}
         overlayLayerRef.current = null;
       }
 
       const styleConfig = MAP_STYLES.find((s) => s.id === activeStyle) || MAP_STYLES[0];
       baseLayerRef.current = L.tileLayer(styleConfig.base, {
         maxZoom: styleConfig.maxZoom,
-        subdomains: styleConfig.subdomains || "abc",
+        attribution: styleConfig.attribution || "",
+        ...(styleConfig.subdomains ? { subdomains: styleConfig.subdomains } : {}),
       }).addTo(map);
 
       if (styleConfig.overlay) {
         overlayLayerRef.current = L.tileLayer(styleConfig.overlay, {
           maxZoom: styleConfig.maxZoom,
-          subdomains: styleConfig.subdomains || "abc",
+          ...(styleConfig.subdomains ? { subdomains: styleConfig.subdomains } : {}),
         }).addTo(map);
       }
     });
-  }, [activeStyle]);
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [activeStyle, mapReady]);
 
   /**
-   * Invalidate map size on expand/collapse and fullscreen toggle, and sync zoom control
+   * Invalidate map size on fullscreen/compact toggle and sync zoom control
    */
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
-    [0, 50, 150, 300, 600, 1000].forEach((delay) => {
+
+    let isCancelled = false;
+    const timers = [0, 50, 150, 300, 600, 1000].map((delay) =>
       setTimeout(() => {
-        try {
-          map.invalidateSize();
-        } catch {}
-      }, delay);
-    });
+        if (!isCancelled && mapInstanceRef.current === map) {
+          try {
+            map.invalidateSize();
+          } catch {}
+        }
+      }, delay)
+    );
 
     if (isCompactMode && zoomControlRef.current) {
       try {
         map.removeControl(zoomControlRef.current);
-        zoomControlRef.current = null;
       } catch {}
+      zoomControlRef.current = null;
     } else if (!isCompactMode && !zoomControlRef.current) {
       import("leaflet").then(({ default: L }) => {
-        if (!mapInstanceRef.current || zoomControlRef.current) return;
-        zoomControlRef.current = L.control.zoom({ position: "bottomright" }).addTo(mapInstanceRef.current);
+        if (isCancelled || mapInstanceRef.current !== map || zoomControlRef.current) return;
+        zoomControlRef.current = L.control.zoom({ position: "bottomright" }).addTo(map);
       });
     }
-  }, [isExpanded, isFullscreen, compact, isCompactMode]);
+
+    return () => {
+      isCancelled = true;
+      timers.forEach((timerId) => clearTimeout(timerId));
+    };
+  }, [isFullscreen, compact, isCompactMode, mapReady]);
 
   /**
    * Update Markers & Turn-by-Turn Road Route Polyline
@@ -617,7 +826,12 @@ export default function LiveDeliveryMap({
     const map = mapInstanceRef.current;
     if (!map || typeof window === "undefined") return;
 
+    let isCancelled = false;
+    let osrmController = null;
+
     import("leaflet").then(({ default: L }) => {
+      if (isCancelled || mapInstanceRef.current !== map) return;
+
       const boundsPoints = [];
 
       // 1. Staff / Driver Marker (Scooter with pulse)
@@ -629,6 +843,7 @@ export default function LiveDeliveryMap({
           typeof tracking?.location?.speed === "number" && tracking.location.speed > 0
             ? `${Math.round(tracking.location.speed * 3.6)} km/h`
             : "In Transit";
+        const driverPopupHtml = `<div style="font-family:sans-serif;font-size:12px;padding:2px;"><strong>${escapeHtml(driverName)} (Live)</strong><br/><span style="color:#2563EB;font-weight:bold;">${escapeHtml(speedKmh)}</span></div>`;
 
         const staffIcon = L.divIcon({
           className: "delivery-staff-marker",
@@ -652,14 +867,17 @@ export default function LiveDeliveryMap({
         if (!driverMarkerRef.current) {
           driverMarkerRef.current = L.marker(staffPos, { icon: staffIcon })
             .addTo(map)
-            .bindPopup(`<div style="font-family:sans-serif;font-size:12px;padding:2px;"><strong>${driverName} (Live)</strong><br/><span style="color:#2563EB;font-weight:bold;">${speedKmh}</span></div>`);
+            .bindPopup(driverPopupHtml);
         } else {
           driverMarkerRef.current.setIcon(staffIcon);
           driverMarkerRef.current.setLatLng(staffPos);
+          driverMarkerRef.current.setPopupContent(driverPopupHtml);
         }
       } else {
         if (driverMarkerRef.current) {
-          map.removeLayer(driverMarkerRef.current);
+          try {
+            map.removeLayer(driverMarkerRef.current);
+          } catch {}
           driverMarkerRef.current = null;
         }
       }
@@ -675,6 +893,7 @@ export default function LiveDeliveryMap({
       if (hasValidDestCoords && (!hasValidCustomerCoords || !isCustLiveSameAsDest)) {
         const destPos = [destLat, destLng];
         boundsPoints.push(destPos);
+        const destPopupHtml = `<div style="font-family:sans-serif;font-size:12px;padding:2px;"><strong>Delivery Destination</strong><br/>${escapeHtml(destObj?.street || "Customer Doorstep")}<br/><span style="color:#666;">${escapeHtml(recipientName || destObj?.recipientName || "Customer")}</span></div>`;
 
         const destIcon = L.divIcon({
           className: "delivery-dest-marker",
@@ -696,14 +915,17 @@ export default function LiveDeliveryMap({
         if (!destinationMarkerRef.current) {
           destinationMarkerRef.current = L.marker(destPos, { icon: destIcon })
             .addTo(map)
-            .bindPopup(`<div style="font-family:sans-serif;font-size:12px;padding:2px;"><strong>Delivery Destination</strong><br/>${destObj?.street || "Customer Doorstep"}<br/><span style="color:#666;">${recipientName || destObj?.recipientName || "Customer"}</span></div>`);
+            .bindPopup(destPopupHtml);
         } else {
           destinationMarkerRef.current.setIcon(destIcon);
           destinationMarkerRef.current.setLatLng(destPos);
+          destinationMarkerRef.current.setPopupContent(destPopupHtml);
         }
       } else {
         if (destinationMarkerRef.current) {
-          map.removeLayer(destinationMarkerRef.current);
+          try {
+            map.removeLayer(destinationMarkerRef.current);
+          } catch {}
           destinationMarkerRef.current = null;
         }
       }
@@ -759,7 +981,7 @@ export default function LiveDeliveryMap({
         });
 
         const popupText = isCustLiveSameAsDest
-          ? `<div style="font-family:sans-serif;font-size:12px;padding:3px;"><strong>Verified Customer Doorstep 🎯</strong><br/>${destObj?.street || "Doorstep Address"}<br/><span style="color:#10B981;font-weight:bold;">● Live Handshake Pin Confirmed</span></div>`
+          ? `<div style="font-family:sans-serif;font-size:12px;padding:3px;"><strong>Verified Customer Doorstep 🎯</strong><br/>${escapeHtml(destObj?.street || "Doorstep Address")}<br/><span style="color:#10B981;font-weight:bold;">● Live Handshake Pin Confirmed</span></div>`
           : `<div style="font-family:sans-serif;font-size:12px;padding:3px;"><strong>Customer Live Doorstep GPS</strong><br/><span style="color:#8B5CF6;font-weight:bold;">Active Handshake Pin</span></div>`;
 
         if (!customerMarkerRef.current) {
@@ -772,19 +994,42 @@ export default function LiveDeliveryMap({
           customerMarkerRef.current.setPopupContent(popupText);
         }
 
-        if (custLoc?.accuracy && custLoc.accuracy < 250) {
+        if (custLoc?.accuracy && custLoc.accuracy > 0 && custLoc.accuracy < 250) {
+          const circleColor = isCustLiveSameAsDest ? "#10B981" : "#8B5CF6";
           if (customerAccuracyCircleRef.current) {
             customerAccuracyCircleRef.current.setLatLng(custPos);
             customerAccuracyCircleRef.current.setRadius(custLoc.accuracy);
+            customerAccuracyCircleRef.current.setStyle({
+              color: circleColor,
+              fillColor: circleColor,
+            });
           } else {
             customerAccuracyCircleRef.current = L.circle(custPos, {
               radius: custLoc.accuracy,
-              color: isCustLiveSameAsDest ? "#10B981" : "#8B5CF6",
-              fillColor: isCustLiveSameAsDest ? "#10B981" : "#8B5CF6",
+              color: circleColor,
+              fillColor: circleColor,
               fillOpacity: 0.12,
               weight: 1.5,
             }).addTo(map);
           }
+        } else if (customerAccuracyCircleRef.current) {
+          try {
+            map.removeLayer(customerAccuracyCircleRef.current);
+          } catch {}
+          customerAccuracyCircleRef.current = null;
+        }
+      } else {
+        if (customerMarkerRef.current) {
+          try {
+            map.removeLayer(customerMarkerRef.current);
+          } catch {}
+          customerMarkerRef.current = null;
+        }
+        if (customerAccuracyCircleRef.current) {
+          try {
+            map.removeLayer(customerAccuracyCircleRef.current);
+          } catch {}
+          customerAccuracyCircleRef.current = null;
         }
       }
 
@@ -793,6 +1038,7 @@ export default function LiveDeliveryMap({
         const restPos = [restLat, restLng];
         boundsPoints.push(restPos);
         const restName = tracking?.restaurant?.name || restaurant?.name || "Restaurant";
+        const restPopupHtml = `<div style="font-family:sans-serif;font-size:12px;padding:2px;"><strong>${escapeHtml(restName)}</strong><br/><span style="color:#F97316;font-weight:600;">Restaurant Pickup Location</span></div>`;
         const restIcon = L.divIcon({
           className: "restaurant-kitchen-marker",
           html: `
@@ -810,41 +1056,51 @@ export default function LiveDeliveryMap({
         if (!restaurantMarkerRef.current) {
           restaurantMarkerRef.current = L.marker(restPos, { icon: restIcon })
             .addTo(map)
-            .bindPopup(`<div style="font-family:sans-serif;font-size:12px;padding:2px;"><strong>${restName}</strong><br/><span style="color:#F97316;font-weight:600;">Restaurant Pickup Location</span></div>`);
+            .bindPopup(restPopupHtml);
         } else {
           restaurantMarkerRef.current.setIcon(restIcon);
           restaurantMarkerRef.current.setLatLng(restPos);
+          restaurantMarkerRef.current.setPopupContent(restPopupHtml);
         }
       } else {
         if (restaurantMarkerRef.current) {
-          map.removeLayer(restaurantMarkerRef.current);
+          try {
+            map.removeLayer(restaurantMarkerRef.current);
+          } catch {}
           restaurantMarkerRef.current = null;
         }
       }
 
       // 5. Turn-by-Turn Road Route Polyline: Strictly from Delivery Staff to Customer Location
       // In every map (user, restaurant, staff), route MUST originate from delivery staff, never restaurant.
-      const routeOriginLat = hasValidDriverCoords ? driverLat : null;
-      const routeOriginLng = hasValidDriverCoords ? driverLng : null;
-
-      if (routeOriginLat && routeOriginLng && hasEffectiveDest) {
-        const directDist = haversineDistance(routeOriginLat, routeOriginLng, effectiveDestLat, effectiveDestLng);
+      if (hasValidDriverCoords && hasEffectiveDest) {
+        const directDist = haversineDistance(driverLat, driverLng, effectiveDestLat, effectiveDestLng);
         const estMinutes = Math.max(1, Math.round((directDist / 22) * 60 + 2));
         setRouteStats({ distanceKm: directDist.toFixed(1), etaMins: estMinutes });
 
         // Immediate straight line fallback
         const fallbackLine = [
-          [routeOriginLat, routeOriginLng],
+          [driverLat, driverLng],
           [effectiveDestLat, effectiveDestLng],
         ];
         renderPolyline(fallbackLine, L, map);
 
         // Query OSRM driving route for turn-by-turn road polyline
-        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${routeOriginLng},${routeOriginLat};${effectiveDestLng},${effectiveDestLat}?overview=full&geometries=geojson`;
+        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${driverLng},${driverLat};${effectiveDestLng},${effectiveDestLat}?overview=full&geometries=geojson`;
+        osrmController = new AbortController();
+        const activeOsrmController = osrmController;
 
-        fetch(osrmUrl)
-          .then((res) => res.json())
+        fetch(osrmUrl, { signal: activeOsrmController.signal })
+          .then((res) => (res.ok ? res.json() : null))
           .then((data) => {
+            if (
+              isCancelled ||
+              activeOsrmController.signal.aborted ||
+              !isMountedRef.current ||
+              mapInstanceRef.current !== map
+            ) {
+              return;
+            }
             if (data?.routes?.[0]?.geometry?.coordinates) {
               const roadCoords = data.routes[0].geometry.coordinates.map(([lng, lat]) => [lat, lng]);
               if (data.routes[0].distance) {
@@ -858,12 +1114,15 @@ export default function LiveDeliveryMap({
               renderPolyline(roadCoords, L, map);
             }
           })
-          .catch(() => {
+          .catch((err) => {
+            if (err?.name === "AbortError") return;
             // Keep fallbackLine
           });
       } else {
         if (routeLineRef.current) {
-          map.removeLayer(routeLineRef.current);
+          try {
+            map.removeLayer(routeLineRef.current);
+          } catch {}
           routeLineRef.current = null;
         }
         setRouteStats({ distanceKm: null, etaMins: null });
@@ -891,6 +1150,13 @@ export default function LiveDeliveryMap({
         }
       }
     });
+
+    return () => {
+      isCancelled = true;
+      if (osrmController) {
+        osrmController.abort();
+      }
+    };
   }, [
     driverLat,
     driverLng,
@@ -900,6 +1166,7 @@ export default function LiveDeliveryMap({
     hasValidDestCoords,
     custLat,
     custLng,
+    custLoc?.accuracy,
     hasValidCustomerCoords,
     effectiveDestLat,
     effectiveDestLng,
@@ -908,24 +1175,15 @@ export default function LiveDeliveryMap({
     restLng,
     hasValidRestaurantCoords,
     tracking?.driver?.name,
+    tracking?.restaurant?.name,
+    restaurant?.name,
     destObj?.street,
+    destObj?.recipientName,
     recipientName,
     isFullscreen,
     mapReady,
+    renderPolyline,
   ]);
-
-  const renderPolyline = (latlngs, L, map) => {
-    if (routeLineRef.current) {
-      map.removeLayer(routeLineRef.current);
-    }
-    routeLineRef.current = L.polyline(latlngs, {
-      color: "#2563EB",
-      weight: 5,
-      opacity: 0.88,
-      lineCap: "round",
-      lineJoin: "round",
-    }).addTo(map);
-  };
 
   /**
    * Recenter Map
@@ -934,7 +1192,15 @@ export default function LiveDeliveryMap({
     const map = mapInstanceRef.current;
     if (!map || typeof window === "undefined") return;
 
+    const reqId = ++recenterReqRef.current;
     import("leaflet").then(({ default: L }) => {
+      if (
+        !isMountedRef.current ||
+        recenterReqRef.current !== reqId ||
+        mapInstanceRef.current !== map
+      ) {
+        return;
+      }
       const points = [];
       if (hasValidDriverCoords) points.push([driverLat, driverLng]);
       if (hasEffectiveDest) points.push([effectiveDestLat, effectiveDestLng]);
@@ -946,14 +1212,16 @@ export default function LiveDeliveryMap({
         Math.abs(points[0][0] - points[1][0]) < 0.0005 &&
         Math.abs(points[0][1] - points[1][1]) < 0.0005;
 
-      if (isVirtuallyIdentical || points.length === 1) {
-        map.setView(points[0], 15);
-      } else {
-        map.fitBounds(L.latLngBounds(points), {
-          padding: isFullscreen ? [80, 80] : [50, 50],
-          maxZoom: 16,
-        });
-      }
+      try {
+        if (isVirtuallyIdentical || points.length === 1) {
+          map.setView(points[0], 15);
+        } else {
+          map.fitBounds(L.latLngBounds(points), {
+            padding: isFullscreen ? [80, 80] : [50, 50],
+            maxZoom: 16,
+          });
+        }
+      } catch {}
     });
   }, [hasValidDriverCoords, driverLat, driverLng, hasEffectiveDest, effectiveDestLat, effectiveDestLng, isFullscreen]);
 
@@ -964,7 +1232,10 @@ export default function LiveDeliveryMap({
     const timer = setTimeout(() => {
       handleRecenter();
     }, 180);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      recenterReqRef.current += 1;
+    };
   }, [isFullscreen, handleRecenter, mapReady]);
 
   // Terminal state
@@ -1003,16 +1274,6 @@ export default function LiveDeliveryMap({
           : "bg-[var(--bg-card)] border border-[var(--border-color)] shadow-md rounded-3xl overflow-hidden"
       }`}
     >
-      <style>{`
-        @media (prefers-reduced-motion: reduce) {
-          .animate-pulse,
-          .animate-ping,
-          .animate-spin {
-            animation: none !important;
-          }
-        }
-      `}</style>
-
       {/* ── TOP HEADER BAR ────────────────────────────────────────────── */}
       {!isCompactMode && (
         <div className={`p-3 sm:px-5 border-b border-[var(--border-color)] ${isFullscreen ? "bg-white dark:bg-stone-900 shadow-xs" : "bg-[var(--bg-sub)]/50"} shrink-0`}>
@@ -1075,7 +1336,7 @@ export default function LiveDeliveryMap({
                 const originLabel = "Delivery Staff Location";
                 const destLabel = recipientName || destObj?.street || "Customer Destination";
 
-                const mapplsNavUrl = effectiveOriginLat && effectiveOriginLng
+                const mapplsNavUrl = isValidCoordinate(effectiveOriginLat, effectiveOriginLng)
                   ? buildMapplsDirectionUrl({
                       startLat: effectiveOriginLat,
                       startLng: effectiveOriginLng,
@@ -1088,13 +1349,20 @@ export default function LiveDeliveryMap({
                   : `https://www.mappls.com/search?q=${encodeURIComponent(destLabel)}&lat=${effectiveDestLat}&lng=${effectiveDestLng}`;
 
                 const handleMapplsClick = (e) => {
-                  if (mapplsNavUrl && effectiveOriginLat && effectiveOriginLng) return;
+                  if (mapplsNavUrl && isValidCoordinate(effectiveOriginLat, effectiveOriginLng)) return;
 
                   if (!isManagerView && typeof window !== "undefined" && navigator.geolocation) {
                     e.preventDefault();
-                    const newTab = window.open("about:blank", "_blank");
+                    const openSafeUrl = (targetUrl) => {
+                      if (!isMountedRef.current || !targetUrl) return;
+                      const opened = window.open(targetUrl, "_blank", "noopener,noreferrer");
+                      if (!opened) {
+                        window.location.href = targetUrl;
+                      }
+                    };
                     navigator.geolocation.getCurrentPosition(
                       (pos) => {
+                        if (!isMountedRef.current) return;
                         const sLat = pos.coords.latitude;
                         const sLng = pos.coords.longitude;
                         setDeviceCoords({
@@ -1111,14 +1379,10 @@ export default function LiveDeliveryMap({
                           destLabel: destLabel,
                           mode: "driving",
                         });
-                        if (newTab) {
-                          newTab.location.href = freshUrl || mapplsNavUrl;
-                        }
+                        openSafeUrl(freshUrl || mapplsNavUrl);
                       },
                       () => {
-                        if (newTab) {
-                          newTab.location.href = mapplsNavUrl;
-                        }
+                        openSafeUrl(mapplsNavUrl);
                       },
                       { enableHighAccuracy: true, timeout: 4000, maximumAge: 10000 }
                     );
@@ -1158,7 +1422,7 @@ export default function LiveDeliveryMap({
                 title="Refresh live position and redraw map"
               >
                 <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
-                <span className="hidden xs:inline">Refresh</span>
+                <span className="hidden sm:inline">Refresh</span>
               </button>
 
               {/* Fullscreen 100% Screen Toggle */}
@@ -1194,9 +1458,13 @@ export default function LiveDeliveryMap({
                   </span>
                 )}
               </span>
+            ) : hasValidDestCoords ? (
+              <span className="text-[var(--text-muted)]">
+                Doorstep Pin geocoded ({Number(destLat).toFixed(4)}, {Number(destLng).toFixed(4)})
+              </span>
             ) : (
               <span className="text-[var(--text-muted)]">
-                Doorstep Pin geocoded ({Number(destLat || 0).toFixed(4)}, {Number(destLng || 0).toFixed(4)})
+                Doorstep pin pending
               </span>
             )}
           </div>
@@ -1219,6 +1487,14 @@ export default function LiveDeliveryMap({
         </div>
       )}
 
+      {/* ── FETCH ERROR BANNER ────────────────────────────────────────── */}
+      {!isCompactMode && fetchError && (
+        <div className="bg-rose-500/10 border-b border-rose-500/30 p-2.5 sm:px-4 flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300 shrink-0">
+          <AlertTriangle size={14} className="shrink-0 text-rose-500" />
+          <span>{fetchError}</span>
+        </div>
+      )}
+
       {/* ── INTERACTIVE LEAFLET MAP CANVAS CONTAINER ─────────────────── */}
       <div
         className={`relative w-full overflow-hidden bg-stone-100 dark:bg-stone-900 ${
@@ -1238,8 +1514,6 @@ export default function LiveDeliveryMap({
               ? "absolute inset-0 w-full h-full"
               : isCompactMode
               ? "h-[220px] w-full"
-              : isExpanded
-              ? "h-[650px] sm:h-[750px]"
               : "h-[500px] sm:h-[600px]"
           }`}
           style={
@@ -1249,7 +1523,7 @@ export default function LiveDeliveryMap({
           }
         />
 
-        {/* Floating Controls: When compact, render clean stacked white buttons at bottom right */}
+        {/* Floating Controls: When compact, render clean stacked buttons at bottom right */}
         {isCompactMode ? (
           <div className="absolute bottom-3 right-3 z-[1001] flex flex-col gap-2">
             {/* Target / Recenter Button */}
@@ -1263,56 +1537,14 @@ export default function LiveDeliveryMap({
             </button>
 
             {/* Layer Switcher Button */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setStyleMenuOpen(!styleMenuOpen)}
-                className="w-9 h-9 rounded-xl bg-white dark:bg-stone-900 hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200/90 dark:border-white/15 shadow-md flex items-center justify-center transition cursor-pointer"
-                title="Change Map Style"
-              >
-                <Layers size={17} />
-              </button>
-
-              {/* Layer Switcher Popover */}
-              {styleMenuOpen && (
-                <>
-                  {/* Invisible backdrop to dismiss menu on click outside */}
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setStyleMenuOpen(false);
-                    }}
-                  />
-                  <div className="absolute right-full mr-2 -bottom-10 w-44 rounded-xl bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-200 dark:border-white/15 p-1.5 shadow-xl z-50">
-                    <div className="px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-stone-400 border-b border-stone-100 dark:border-white/10 mb-1">
-                      Map Style
-                    </div>
-                    {MAP_STYLES.map((style) => (
-                      <button
-                        key={style.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveStyle(style.id);
-                          setStyleMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-xs font-semibold transition text-left cursor-pointer ${
-                          activeStyle === style.id
-                            ? "bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400 font-bold"
-                            : "text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5"
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-sm shrink-0">{style.icon}</span>
-                          <span className="truncate">{style.name}</span>
-                        </div>
-                        {activeStyle === style.id && <Check size={12} className="text-blue-600 dark:text-blue-400 shrink-0" />}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => setStyleMenuOpen(!styleMenuOpen)}
+              className="w-9 h-9 rounded-xl bg-white dark:bg-stone-900 hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200/90 dark:border-white/15 shadow-md flex items-center justify-center transition cursor-pointer"
+              title="Change Map Style"
+            >
+              <Layers size={17} />
+            </button>
 
             {/* Enlarge / Fullscreen Button */}
             <button
@@ -1323,6 +1555,45 @@ export default function LiveDeliveryMap({
             >
               <Maximize2 size={17} />
             </button>
+
+            {/* Layer Switcher Popover anchored to stack bottom to avoid clipping inside 220px map */}
+            {styleMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setStyleMenuOpen(false);
+                  }}
+                />
+                <div className="absolute right-11 bottom-0 w-44 max-h-[196px] overflow-y-auto rounded-xl bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-200 dark:border-white/15 p-1.5 shadow-xl z-50">
+                  <div className="px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-stone-500 dark:text-stone-400 border-b border-stone-200/80 dark:border-white/10 mb-1">
+                    Map Style
+                  </div>
+                  {MAP_STYLES.map((style) => (
+                    <button
+                      key={style.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveStyle(style.id);
+                        setStyleMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-2 py-1 rounded-lg text-xs font-semibold transition text-left cursor-pointer ${
+                        activeStyle === style.id
+                          ? "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 font-bold"
+                          : "text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-sm shrink-0">{style.icon}</span>
+                        <span className="truncate">{style.name}</span>
+                      </div>
+                      {activeStyle === style.id && <Check size={12} className="text-blue-600 dark:text-blue-400 shrink-0" />}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="absolute top-3 right-3 z-30 flex flex-col gap-2">
@@ -1331,12 +1602,12 @@ export default function LiveDeliveryMap({
               <button
                 type="button"
                 onClick={() => setStyleMenuOpen(!styleMenuOpen)}
-                className="h-9 px-3 rounded-xl bg-stone-900/90 hover:bg-stone-900 text-white border border-white/20 shadow-xl flex items-center gap-1.5 text-xs font-bold transition cursor-pointer backdrop-blur-xs"
+                className="h-9 px-3 rounded-xl bg-white/95 dark:bg-stone-900/90 hover:bg-stone-50 dark:hover:bg-stone-900 text-stone-800 dark:text-white border border-stone-200/90 dark:border-white/20 shadow-xl flex items-center gap-1.5 text-xs font-bold transition cursor-pointer backdrop-blur-xs"
                 title="Change Map Style"
               >
-                <Layers size={14} className="text-blue-400" />
+                <Layers size={14} className="text-blue-600 dark:text-blue-400" />
                 <span>Layers</span>
-                <ChevronDown size={12} className="text-stone-400" />
+                <ChevronDown size={12} className="text-stone-500 dark:text-stone-400" />
               </button>
 
               {/* Layer Switcher Popover */}
@@ -1349,8 +1620,8 @@ export default function LiveDeliveryMap({
                       setStyleMenuOpen(false);
                     }}
                   />
-                  <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl bg-stone-900/95 backdrop-blur-md border border-white/15 p-2 shadow-2xl z-50">
-                    <div className="px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-stone-400 border-b border-white/10 mb-1">
+                  <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-200/90 dark:border-white/15 p-2 shadow-2xl z-50">
+                    <div className="px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-stone-500 dark:text-stone-400 border-b border-stone-200/80 dark:border-white/10 mb-1">
                       Map Style
                     </div>
                     {MAP_STYLES.map((style) => (
@@ -1363,18 +1634,18 @@ export default function LiveDeliveryMap({
                         }}
                         className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-bold transition text-left cursor-pointer ${
                           activeStyle === style.id
-                            ? "bg-blue-600/20 text-blue-400 border border-blue-500/30"
-                            : "text-stone-300 hover:bg-white/5"
+                            ? "bg-blue-50 dark:bg-blue-600/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-500/30"
+                            : "text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-white/5"
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
                           <span className="text-base">{style.icon}</span>
                           <div>
                             <div className="leading-tight">{style.name}</div>
-                            <div className="text-[10px] text-stone-400 font-normal">{style.subtext}</div>
+                            <div className="text-[10px] text-stone-500 dark:text-stone-400 font-normal">{style.subtext}</div>
                           </div>
                         </div>
-                        {activeStyle === style.id && <Check size={13} className="text-blue-400" />}
+                        {activeStyle === style.id && <Check size={13} className="text-blue-600 dark:text-blue-400" />}
                       </button>
                     ))}
                   </div>
@@ -1386,39 +1657,43 @@ export default function LiveDeliveryMap({
             <button
               type="button"
               onClick={handleRecenter}
-              className="w-9 h-9 rounded-xl bg-stone-900/90 hover:bg-stone-900 text-white border border-white/20 shadow-xl flex items-center justify-center transition cursor-pointer backdrop-blur-xs self-end"
+              className="w-9 h-9 rounded-xl bg-white/95 dark:bg-stone-900/90 hover:bg-stone-50 dark:hover:bg-stone-900 text-stone-800 dark:text-white border border-stone-200/90 dark:border-white/20 shadow-xl flex items-center justify-center transition cursor-pointer backdrop-blur-xs self-end"
               title="Recenter Map View"
             >
-              <Crosshair size={15} className="text-emerald-400" />
+              <Crosshair size={15} className="text-emerald-600 dark:text-emerald-400" />
             </button>
           </div>
         )}
 
         {/* Floating Route Distance & ETA Speech Bubble in compact mode (matches design) */}
         {isCompactMode ? (
-          <div className="absolute top-[35%] left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none">
-            <div className="relative bg-white dark:bg-stone-900 border border-stone-200/90 dark:border-white/15 shadow-md rounded-xl px-3 py-1.5 text-center min-w-[76px]">
-              <div className="text-[11px] font-bold text-blue-600 dark:text-blue-400 leading-tight flex items-center justify-center gap-1">
-                <span>✦</span>
-                <span>{routeStats.etaMins ? `${routeStats.etaMins} min` : "7 min"}</span>
+          (routeStats.etaMins || routeStats.distanceKm) && (
+            <div className="absolute top-[35%] left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none">
+              <div className="relative bg-white dark:bg-stone-900 border border-stone-200/90 dark:border-white/15 shadow-md rounded-xl px-3 py-1.5 text-center min-w-[76px]">
+                <div className="text-[11px] font-bold text-blue-600 dark:text-blue-400 leading-tight flex items-center justify-center gap-1">
+                  <span>✦</span>
+                  <span>{routeStats.etaMins ? `${routeStats.etaMins} min` : "Live ETA"}</span>
+                </div>
+                {routeStats.distanceKm && (
+                  <div className="text-[11px] font-extrabold text-stone-900 dark:text-white leading-tight mt-0.5">
+                    {routeStats.distanceKm} km
+                  </div>
+                )}
+                {/* Downward pointer arrow */}
+                <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-white dark:bg-stone-900 border-b border-r border-stone-200/90 dark:border-white/15 rotate-45" />
               </div>
-              <div className="text-[11px] font-extrabold text-stone-900 dark:text-white leading-tight mt-0.5">
-                {routeStats.distanceKm ? `${routeStats.distanceKm} km` : "0.73 km"}
-              </div>
-              {/* Downward pointer arrow */}
-              <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-white dark:bg-stone-900 border-b border-r border-stone-200/90 dark:border-white/15 rotate-45" />
             </div>
-          </div>
+          )
         ) : (
           hasValidDriverCoords && hasEffectiveDest && routeStats.distanceKm && (
             <div className="absolute top-3 left-3 z-30 pointer-events-none">
-              <div className="px-3.5 py-2 rounded-full bg-stone-900/95 backdrop-blur-md border border-blue-500/40 shadow-2xl flex items-center gap-2 text-xs font-bold text-white">
+              <div className="px-3.5 py-2 rounded-full bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-blue-500/30 dark:border-blue-500/40 shadow-2xl flex items-center gap-2 text-xs font-bold text-stone-900 dark:text-white">
                 <span className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-ping" />
                 <span>🛵 {routeStats.distanceKm ? `${routeStats.distanceKm} km route` : "En route"}</span>
                 {routeStats.etaMins && (
                   <>
-                    <span className="text-stone-400">•</span>
-                    <span className="text-emerald-400">~{routeStats.etaMins} mins ETA</span>
+                    <span className="text-stone-400 dark:text-stone-500">•</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">~{routeStats.etaMins} mins ETA</span>
                   </>
                 )}
               </div>
@@ -1428,13 +1703,13 @@ export default function LiveDeliveryMap({
 
         {/* Floating Campus / Destination Hint Pill at bottom-left (Customer view only) */}
         {!isCompactMode && !isStaffView && (
-          <div className="absolute bottom-3 left-3 bg-stone-900/95 border border-white/20 rounded-xl px-3 py-2 shadow-2xl backdrop-blur-md flex items-center gap-2.5 z-20 max-w-sm">
-            <MapPin size={15} className="text-emerald-400 shrink-0" />
-            <div className="text-[11px] text-stone-200 leading-tight">
-              <span className="font-bold text-white block">
+          <div className="absolute bottom-3 left-3 bg-white/95 dark:bg-stone-900/95 border border-stone-200/90 dark:border-white/20 rounded-xl px-3 py-2 shadow-2xl backdrop-blur-md flex items-center gap-2.5 z-20 max-w-sm">
+            <MapPin size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <div className="text-[11px] text-stone-700 dark:text-stone-200 leading-tight">
+              <span className="font-bold text-stone-900 dark:text-white block">
                 {destObj?.street ? destObj.street.slice(0, 36) : "Customer Destination"}
               </span>
-              <span className="text-stone-400 text-[10px]">
+              <span className="text-stone-500 dark:text-stone-400 text-[10px]">
                 Tap "Mappls Navigation" to launch live voice turn-by-turn guidance
               </span>
             </div>

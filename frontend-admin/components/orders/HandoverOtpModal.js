@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { CheckCircle2, X, RefreshCw, KeyRound, AlertTriangle } from "lucide-react";
 import { formatOrderId } from "@/app/dashboard/DashboardClient";
 
@@ -14,6 +14,31 @@ export default function HandoverOtpModal({
   remainingAttempts = null,
 }) {
   const [otpCode, setOtpCode] = useState("");
+
+  useEffect(() => {
+    if (isOpen) {
+      setOtpCode("");
+    }
+  }, [isOpen, order?._id]);
+
+  useEffect(() => {
+    if (!isOpen || !order) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape" && !submitting) {
+        onClose?.();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen, order, submitting, onClose]);
 
   if (!isOpen || !order) return null;
 
@@ -29,9 +54,16 @@ export default function HandoverOtpModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !submitting) {
+          onClose?.();
+        }
+      }}
+    >
       <div
-        className="bg-white dark:bg-stone-900 w-full max-w-md rounded-3xl border border-stone-200 dark:border-white/10 p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
+        className="bg-white dark:bg-stone-900 w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-stone-200 dark:border-white/10 p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
         role="dialog"
         aria-modal="true"
         aria-labelledby="handover-otp-title"
@@ -44,7 +76,9 @@ export default function HandoverOtpModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-500 hover:text-stone-900 dark:hover:text-white flex items-center justify-center cursor-pointer"
+            disabled={submitting}
+            aria-label="Close modal"
+            className="w-10 h-10 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-500 hover:text-stone-900 dark:hover:text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
           >
             <X size={16} />
           </button>
@@ -70,13 +104,20 @@ export default function HandoverOtpModal({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 block mb-1.5">
+            <label
+              htmlFor="handover-otp-input"
+              className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 block mb-1.5"
+            >
               4-Digit Customer Code
             </label>
             <div className="relative">
               <KeyRound size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
               <input
+                id="handover-otp-input"
                 type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="\d{4}"
                 maxLength={4}
                 autoFocus
                 value={otpCode}
@@ -87,18 +128,19 @@ export default function HandoverOtpModal({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 border border-stone-300 dark:border-white/10 text-stone-700 dark:text-stone-300 rounded-xl font-bold text-xs hover:bg-stone-100 dark:hover:bg-white/5 transition cursor-pointer"
+              disabled={submitting}
+              className="min-h-[40px] px-4 py-2 border border-stone-300 dark:border-white/10 text-stone-700 dark:text-stone-300 rounded-xl font-bold text-xs hover:bg-stone-100 dark:hover:bg-white/5 transition cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={otpCode.length !== 4 || submitting}
-              className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-h-[40px] px-5 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {submitting ? (
                 <>

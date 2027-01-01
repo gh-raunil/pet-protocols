@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "react-hot-toast";
 import {
   Tag,
@@ -8,27 +8,35 @@ import {
   Edit2,
   Trash2,
   Calendar,
-  CheckCircle2,
   XCircle,
-  AlertCircle,
-  Percent,
   Ticket,
   Zap,
 } from "lucide-react";
 
+function formatISTDateInput(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+function getTodayIST() {
+  return formatISTDateInput(new Date());
+}
+
+async function parseJsonSafe(res) {
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) return null;
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export default function OffersSection() {
   const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setRawError] = useState("");
-  const setError = (msg) => {
-    setRawError(msg);
-    if (msg) toast.error(msg);
-  };
-  const [success, setRawSuccess] = useState("");
-  const setSuccess = (msg) => {
-    setRawSuccess(msg);
-    if (msg) toast.success(msg);
-  };
 
   const [kitchenProducts, setKitchenProducts] = useState([]);
   const [kitchenCategories, setKitchenCategories] = useState([]);
@@ -36,57 +44,89 @@ export default function OffersSection() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingOffer, setEditingOffer] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [togglingId, setTogglingId] = useState(null);
 
   const [formData, setFormData] = useState({
     title: "",
     description: "",
     code: "",
     discountType: "percentage",
-    discountValue: 10,
-    minOrder: 0,
-    startDate: new Date().toISOString().split("T")[0],
+    discountValue: "10",
+    minOrder: "0",
+    startDate: getTodayIST(),
     endDate: "",
     isActive: true,
-    applyMode: "coupon", // "coupon" (Option A) | "automatic" (Option B)
+    applyMode: "coupon", // "coupon" | "automatic"
     targetType: "all", // "all" | "category" | "products"
     targetCategory: "",
     targetProducts: [],
   });
 
-  async function loadOffers() {
-    try {
-      setLoading(true);
-      setError("");
-      const [offersRes, prodsRes, catsRes] = await Promise.allSettled([
-        fetch("/api/restaurant/offers").then((r) => r.json()),
-        fetch("/api/products").then((r) => r.json()),
-        fetch("/api/categories").then((r) => r.json()),
-      ]);
-
-      if (offersRes.status === "fulfilled" && offersRes.value?.success) {
-        setOffers(offersRes.value.offers || []);
-      } else if (offersRes.status === "fulfilled") {
-        setError(offersRes.value.message || "Failed to load offers.");
-      }
-
-      if (prodsRes.status === "fulfilled" && prodsRes.value?.success) {
-        setKitchenProducts(prodsRes.value.products || []);
-      }
-
-      if (catsRes.status === "fulfilled" && catsRes.value?.success) {
-        setKitchenCategories(catsRes.value.categories || []);
-      }
-    } catch (err) {
-      console.error("Load offers error:", err);
-      setError("Network error while fetching offers.");
-    } finally {
-      setLoading(false);
+  const fetchOffersOnly = useCallback(async (signal) => {
+    const res = await fetch("/api/restaurant/offers", { signal });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.message || "Failed to load offers.");
     }
-  }
+    setOffers(Array.isArray(data.offers) ? data.offers : []);
+  }, []);
+
+  const fetchProductsOnly = useCallback(async (signal) => {
+    const res = await fetch("/api/restaurant/products", { signal });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data?.success) {
+      return;
+    }
+    const ownProducts = Array.isArray(data.products) ? data.products : [];
+    setKitchenProducts(ownProducts);
+    const ownCategories = Array.from(
+      new Set(ownProducts.map((p) => p.category).filter(Boolean))
+    ).sort();
+    setKitchenCategories(ownCategories);
+  }, []);
 
   useEffect(() => {
-    loadOffers();
-  }, []);
+    const controller = new AbortController();
+
+    async function loadInitialData() {
+      try {
+        setLoading(true);
+        const [offersRes] = await Promise.allSettled([
+          fetchOffersOnly(controller.signal),
+          fetchProductsOnly(controller.signal),
+        ]);
+
+        if (controller.signal.aborted) return;
+
+        if (offersRes.status === "rejected" && offersRes.reason?.name !== "AbortError") {
+          toast.error(offersRes.reason?.message || "Failed to load offers.");
+        }
+      } catch (err) {
+        if (err?.name !== "AbortError") {
+          console.error("Load offers error:", err);
+          toast.error("Network error while fetching offers.");
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }
+
+    loadInitialData();
+    return () => controller.abort();
+  }, [fetchOffersOnly, fetchProductsOnly]);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    function handleKeyDown(e) {
+      if (e.key === "Escape" && !submitting) {
+        setModalOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [modalOpen, submitting]);
 
   function handleOpenCreate() {
     setEditingOffer(null);
@@ -95,14 +135,14 @@ export default function OffersSection() {
       description: "",
       code: "",
       discountType: "percentage",
-      discountValue: 10,
-      minOrder: 0,
-      startDate: new Date().toISOString().split("T")[0],
+      discountValue: "10",
+      minOrder: "0",
+      startDate: getTodayIST(),
       endDate: "",
       isActive: true,
       applyMode: "coupon",
       targetType: "all",
-      targetCategory: kitchenCategories[0]?.name || "",
+      targetCategory: kitchenCategories[0] || "",
       targetProducts: [],
     });
     setModalOpen(true);
@@ -111,7 +151,7 @@ export default function OffersSection() {
   function handleOpenEdit(offer) {
     setEditingOffer(offer);
     const prodIds = Array.isArray(offer.targetProducts)
-      ? offer.targetProducts.map((p) => (typeof p === "object" ? p._id : p))
+      ? offer.targetProducts.map((p) => (typeof p === "object" && p !== null ? p._id : p))
       : [];
 
     setFormData({
@@ -119,10 +159,10 @@ export default function OffersSection() {
       description: offer.description || "",
       code: offer.code || "",
       discountType: offer.discountType || "percentage",
-      discountValue: offer.discountValue ?? 10,
-      minOrder: offer.minOrder ?? 0,
-      startDate: offer.startDate ? new Date(offer.startDate).toISOString().split("T")[0] : "",
-      endDate: offer.endDate ? new Date(offer.endDate).toISOString().split("T")[0] : "",
+      discountValue: String(offer.discountValue ?? 10),
+      minOrder: String(offer.minOrder ?? 0),
+      startDate: formatISTDateInput(offer.startDate),
+      endDate: formatISTDateInput(offer.endDate),
       isActive: offer.isActive ?? true,
       applyMode: offer.applyMode || (offer.code ? "coupon" : "automatic"),
       targetType: offer.targetType || "all",
@@ -134,15 +174,53 @@ export default function OffersSection() {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (!formData.title.trim()) {
-      setError("Please give your offer a name.");
+
+    const trimmedTitle = formData.title.trim();
+    if (!trimmedTitle) {
+      toast.error("Please give your offer a name.");
+      return;
+    }
+
+    const discountVal = Number(formData.discountValue);
+    if (formData.discountValue === "" || !Number.isFinite(discountVal) || discountVal <= 0) {
+      toast.error("Please enter a valid discount value greater than 0.");
+      return;
+    }
+
+    if (formData.discountType === "percentage" && discountVal > 100) {
+      toast.error("Percentage discount cannot exceed 100%.");
+      return;
+    }
+
+    const minOrderVal = formData.minOrder === "" ? 0 : Number(formData.minOrder);
+    if (!Number.isFinite(minOrderVal) || minOrderVal < 0) {
+      toast.error("Minimum order must be 0 or greater.");
+      return;
+    }
+
+    const trimmedCode = formData.code.trim().toUpperCase();
+    if (formData.applyMode === "coupon" && !trimmedCode) {
+      toast.error("Please enter a promo code for coupon offers.");
+      return;
+    }
+
+    if (formData.targetType === "category" && !formData.targetCategory.trim()) {
+      toast.error("Please select a category for this offer.");
+      return;
+    }
+
+    if (formData.targetType === "products" && formData.targetProducts.length === 0) {
+      toast.error("Please select at least one dish for this offer.");
+      return;
+    }
+
+    if (formData.startDate && formData.endDate && formData.endDate < formData.startDate) {
+      toast.error("End date cannot be earlier than start date.");
       return;
     }
 
     try {
       setSubmitting(true);
-      setError("");
-      setSuccess("");
 
       const isEdit = Boolean(editingOffer?._id);
       const url = isEdit
@@ -150,43 +228,66 @@ export default function OffersSection() {
         : "/api/restaurant/offers";
       const method = isEdit ? "PUT" : "POST";
 
+      const payload = {
+        ...formData,
+        title: trimmedTitle,
+        description: formData.description.trim(),
+        code: trimmedCode,
+        discountValue: discountVal,
+        minOrder: minOrderVal,
+        targetCategory: formData.targetType === "category" ? formData.targetCategory.trim() : "",
+        targetProducts: formData.targetType === "products" ? formData.targetProducts : [],
+      };
+
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
 
-      if (data.success) {
-        setSuccess(data.message || (isEdit ? "Offer updated!" : "Offer created!"));
+      if (res.ok && data?.success) {
+        toast.success(data.message || (isEdit ? "Offer updated!" : "Offer created!"));
         setModalOpen(false);
-        loadOffers();
+        try {
+          await fetchOffersOnly();
+        } catch (refreshErr) {
+          toast.error(refreshErr?.message || "Offer saved, but failed to refresh list.");
+        }
       } else {
-        setError(data.message || "Failed to save offer.");
+        toast.error(data?.message || "Failed to save offer.");
       }
     } catch (err) {
       console.error("Save offer error:", err);
-      setError("Failed to save offer.");
+      toast.error("Failed to save offer.");
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleToggleStatus(offer) {
+    if (togglingId === offer._id) return;
     try {
+      setTogglingId(offer._id);
       const res = await fetch(`/api/restaurant/offers/${offer._id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive: !offer.isActive }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await parseJsonSafe(res);
+      if (res.ok && data?.success) {
         setOffers((prev) =>
           prev.map((o) => (o._id === offer._id ? { ...o, isActive: !offer.isActive } : o))
         );
+        toast.success(offer.isActive ? "Offer paused." : "Offer activated.");
+      } else {
+        toast.error(data?.message || "Failed to update offer status.");
       }
     } catch (err) {
       console.error("Toggle status error:", err);
+      toast.error("Failed to update offer status.");
+    } finally {
+      setTogglingId(null);
     }
   }
 
@@ -196,16 +297,16 @@ export default function OffersSection() {
       const res = await fetch(`/api/restaurant/offers/${id}`, {
         method: "DELETE",
       });
-      const data = await res.json();
-      if (data.success) {
-        setSuccess("Offer deleted successfully.");
+      const data = await parseJsonSafe(res);
+      if (res.ok && data?.success) {
+        toast.success("Offer deleted successfully.");
         setOffers((prev) => prev.filter((o) => o._id !== id));
       } else {
-        setError(data.message || "Failed to delete offer.");
+        toast.error(data?.message || "Failed to delete offer.");
       }
     } catch (err) {
       console.error("Delete offer error:", err);
-      setError("Failed to delete offer.");
+      toast.error("Failed to delete offer.");
     }
   }
 
@@ -213,7 +314,7 @@ export default function OffersSection() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold text-zinc-900 dark:text-white tracking-tight">Offers</h1>
           <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-1">
             Create simple offers for your customers.
@@ -229,13 +330,11 @@ export default function OffersSection() {
         </button>
       </div>
 
-
-
       {/* Offers Cards */}
-      <section className="bg-white dark:bg-[#10141f]/90 border border-zinc-200 dark:border-zinc-800/80 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4 transition-colors">
-        <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800/80">
+      <section className="bg-white dark:bg-[#10141f]/90 border border-zinc-200 dark:border-zinc-800/80 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4 transition-colors">
+        <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800/80 gap-2">
           <h2 className="text-sm sm:text-base font-semibold text-zinc-900 dark:text-white">Active Offers</h2>
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">{offers.length} total</span>
+          <span className="text-xs text-zinc-500 dark:text-zinc-400 shrink-0">{offers.length} total</span>
         </div>
 
         {loading ? (
@@ -259,19 +358,19 @@ export default function OffersSection() {
               return (
                 <div
                   key={offer._id}
-                  className={`p-4 sm:p-5 rounded-xl border transition-all ${
+                  className={`p-4 sm:p-5 rounded-xl border transition-all min-w-0 ${
                     offer.isActive
                       ? "bg-zinc-50 dark:bg-zinc-800/40 border-zinc-200 dark:border-zinc-700/80"
                       : "bg-zinc-100/50 dark:bg-zinc-900/40 border-zinc-200 dark:border-zinc-800 opacity-60"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
                       <div className="w-10 h-10 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-600 dark:text-orange-400 font-bold text-sm shrink-0">
                         {isPercent ? `${offer.discountValue}%` : `₹${offer.discountValue}`}
                       </div>
-                      <div>
-                        <h3 className="text-sm font-bold text-zinc-900 dark:text-white">{offer.title}</h3>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-bold text-zinc-900 dark:text-white break-words">{offer.title}</h3>
                         <div className="flex items-center gap-1.5 flex-wrap mt-1">
                           {offer.applyMode === "automatic" ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 text-[10px] font-bold border border-blue-500/20">
@@ -300,11 +399,12 @@ export default function OffersSection() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         onClick={() => handleToggleStatus(offer)}
                         type="button"
-                        className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                        disabled={togglingId === offer._id}
+                        className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                           offer.isActive
                             ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
                             : "bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-400"
@@ -315,6 +415,7 @@ export default function OffersSection() {
                       <button
                         onClick={() => handleOpenEdit(offer)}
                         type="button"
+                        aria-label={`Edit ${offer.title}`}
                         className="p-1.5 rounded-lg bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -322,6 +423,7 @@ export default function OffersSection() {
                       <button
                         onClick={() => handleDelete(offer._id)}
                         type="button"
+                        aria-label={`Delete ${offer.title}`}
                         className="p-1.5 rounded-lg bg-white dark:bg-zinc-800 hover:bg-red-50 dark:hover:bg-red-500/20 border border-zinc-200 dark:border-zinc-700 text-zinc-500 hover:text-red-500 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -330,15 +432,15 @@ export default function OffersSection() {
                   </div>
 
                   {offer.description && (
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-2.5 line-clamp-2">{offer.description}</p>
+                    <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-2.5 line-clamp-2 break-words">{offer.description}</p>
                   )}
 
-                  <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400 mt-3 pt-2.5 border-t border-zinc-200 dark:border-zinc-700/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 mt-3 pt-2.5 border-t border-zinc-200 dark:border-zinc-700/50">
                     <span>Min Order: ₹{offer.minOrder || 0}</span>
                     <span className="flex items-center gap-1">
-                      <Calendar className="w-3 h-3" />
+                      <Calendar className="w-3 h-3 shrink-0" />
                       {offer.endDate
-                        ? `Valid till ${new Date(offer.endDate).toLocaleDateString()}`
+                        ? `Valid till ${new Date(offer.endDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`
                         : "Ongoing"}
                     </span>
                   </div>
@@ -351,16 +453,30 @@ export default function OffersSection() {
 
       {/* Create / Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-[#10141f] border border-zinc-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-auto">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submitting) {
+              setModalOpen(false);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="offer-modal-title"
+            className="bg-white dark:bg-[#10141f] border border-zinc-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden my-auto"
+          >
             <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 shrink-0 bg-white dark:bg-[#10141f]">
-              <h3 className="text-sm sm:text-base font-bold text-zinc-900 dark:text-white">
+              <h3 id="offer-modal-title" className="text-sm sm:text-base font-bold text-zinc-900 dark:text-white">
                 {editingOffer ? "Edit Offer" : "Create New Offer"}
               </h3>
               <button
                 type="button"
+                aria-label="Close modal"
+                disabled={submitting}
                 onClick={() => setModalOpen(false)}
-                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-white cursor-pointer p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-white cursor-pointer p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition disabled:opacity-50"
               >
                 <XCircle className="w-5 h-5" />
               </button>
@@ -368,7 +484,7 @@ export default function OffersSection() {
 
             <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
               <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
-                {/* 1. Application Mode (Option A vs Option B) */}
+                {/* 1. Application Mode */}
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
                     Discount Application Mode <span className="text-orange-500">*</span>
@@ -383,12 +499,12 @@ export default function OffersSection() {
                           : "bg-zinc-50 dark:bg-zinc-800/80 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-orange-500/40"
                       }`}
                     >
-                      <div className="font-bold text-xs flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
+                      <div className="font-bold text-xs flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 min-w-0">
                           <Ticket size={14} className="text-orange-600 dark:text-orange-400 shrink-0" />
-                          <span>Option A: Coupon Code</span>
+                          <span>Coupon Code</span>
                         </span>
-                        {formData.applyMode === "coupon" && <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400">✓ Selected</span>}
+                        {formData.applyMode === "coupon" && <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400 shrink-0">✓ Selected</span>}
                       </div>
                       <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Customer must apply coupon code at checkout to get discount. Catalog price is untouched.
@@ -404,12 +520,12 @@ export default function OffersSection() {
                           : "bg-zinc-50 dark:bg-zinc-800/80 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-orange-500/40"
                       }`}
                     >
-                      <div className="font-bold text-xs flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
+                      <div className="font-bold text-xs flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 min-w-0">
                           <Zap size={14} className="text-amber-500 shrink-0" />
-                          <span>Option B: Automatic Discount</span>
+                          <span>Automatic Discount</span>
                         </span>
-                        {formData.applyMode === "automatic" && <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400">✓ Selected</span>}
+                        {formData.applyMode === "automatic" && <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400 shrink-0">✓ Selected</span>}
                       </div>
                       <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Discount is applied automatically to qualifying dishes without requiring a coupon code.
@@ -423,7 +539,7 @@ export default function OffersSection() {
                   <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
                     Target Scope <span className="text-orange-500">*</span>
                   </label>
-                  <div className="grid grid-cols-3 gap-2 mb-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
                     <button
                       type="button"
                       onClick={() => setFormData({ ...formData, targetType: "all" })}
@@ -437,7 +553,13 @@ export default function OffersSection() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setFormData({ ...formData, targetType: "category", targetCategory: formData.targetCategory || kitchenCategories[0]?.name || "" })}
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          targetType: "category",
+                          targetCategory: formData.targetCategory || kitchenCategories[0] || "",
+                        })
+                      }
                       className={`py-2 px-2.5 rounded-xl border text-xs font-bold text-center transition cursor-pointer ${
                         formData.targetType === "category"
                           ? "bg-orange-500 text-white border-orange-500 shadow-sm"
@@ -471,9 +593,9 @@ export default function OffersSection() {
                         className="w-full px-3 py-2 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-xs font-bold text-zinc-900 dark:text-white outline-none focus:border-orange-500 cursor-pointer"
                       >
                         <option value="">Select a Category...</option>
-                        {kitchenCategories.map((c) => (
-                          <option key={c._id || c.name} value={c.name}>
-                            {c.icon || "🍽️"} {c.name}
+                        {kitchenCategories.map((category) => (
+                          <option key={category} value={category}>
+                            {category}
                           </option>
                         ))}
                       </select>
@@ -483,23 +605,25 @@ export default function OffersSection() {
                   {/* Products Checklist */}
                   {formData.targetType === "products" && (
                     <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 mt-2 space-y-2">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <label className="block text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                           Select Qualifying Dishes ({formData.targetProducts.length} selected)
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (formData.targetProducts.length === kitchenProducts.length) {
-                              setFormData({ ...formData, targetProducts: [] });
-                            } else {
-                              setFormData({ ...formData, targetProducts: kitchenProducts.map((p) => p._id) });
-                            }
-                          }}
-                          className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
-                        >
-                          {formData.targetProducts.length === kitchenProducts.length ? "Deselect All" : "Select All"}
-                        </button>
+                        {kitchenProducts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (formData.targetProducts.length === kitchenProducts.length) {
+                                setFormData({ ...formData, targetProducts: [] });
+                              } else {
+                                setFormData({ ...formData, targetProducts: kitchenProducts.map((p) => p._id) });
+                              }
+                            }}
+                            className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer shrink-0"
+                          >
+                            {formData.targetProducts.length === kitchenProducts.length ? "Deselect All" : "Select All"}
+                          </button>
+                        )}
                       </div>
 
                       <div className="max-h-40 overflow-y-auto space-y-1 pr-1 divide-y divide-zinc-200/50 dark:divide-zinc-700/50">
@@ -509,8 +633,8 @@ export default function OffersSection() {
                           kitchenProducts.map((p) => {
                             const isChecked = formData.targetProducts.includes(p._id);
                             return (
-                              <label key={p._id} className="pt-1 flex items-center justify-between text-xs cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 p-1 rounded-lg">
-                                <div className="flex items-center gap-2">
+                              <label key={p._id} className="pt-1 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 p-1 rounded-lg">
+                                <div className="flex items-center gap-2 min-w-0 flex-1">
                                   <input
                                     type="checkbox"
                                     checked={isChecked}
@@ -521,10 +645,12 @@ export default function OffersSection() {
                                         setFormData({ ...formData, targetProducts: formData.targetProducts.filter((id) => id !== p._id) });
                                       }
                                     }}
-                                    className="rounded border-zinc-300 text-orange-500 focus:ring-orange-500"
+                                    className="rounded border-zinc-300 text-orange-500 focus:ring-orange-500 shrink-0"
                                   />
-                                  <span className="font-semibold text-zinc-900 dark:text-white line-clamp-1">{p.name}</span>
-                                  <span className="text-[10px] text-zinc-500 dark:text-zinc-400">({p.category})</span>
+                                  <span className="font-semibold text-zinc-900 dark:text-white truncate">{p.name}</span>
+                                  {p.category && (
+                                    <span className="text-[10px] text-zinc-500 dark:text-zinc-400 shrink-0 hidden sm:inline">({p.category})</span>
+                                  )}
                                 </div>
                                 <span className="font-mono text-zinc-600 dark:text-zinc-300 shrink-0">₹{p.price}</span>
                               </label>
@@ -585,9 +711,11 @@ export default function OffersSection() {
                     <input
                       type="number"
                       min="1"
+                      max={formData.discountType === "percentage" ? 100 : undefined}
+                      step="any"
                       required
                       value={formData.discountValue}
-                      onChange={(e) => setFormData({ ...formData, discountValue: parseFloat(e.target.value) || 0 })}
+                      onChange={(e) => setFormData({ ...formData, discountValue: e.target.value })}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs sm:text-sm outline-none focus:border-orange-500"
                     />
                   </div>
@@ -615,8 +743,9 @@ export default function OffersSection() {
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       value={formData.minOrder}
-                      onChange={(e) => setFormData({ ...formData, minOrder: parseFloat(e.target.value) || 0 })}
+                      onChange={(e) => setFormData({ ...formData, minOrder: e.target.value })}
                       placeholder="0"
                       className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs sm:text-sm outline-none focus:border-orange-500"
                     />
@@ -642,6 +771,7 @@ export default function OffersSection() {
                     </label>
                     <input
                       type="date"
+                      min={formData.startDate || undefined}
                       value={formData.endDate}
                       onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
                       className="w-full px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white text-xs outline-none focus:border-orange-500"
@@ -666,8 +796,9 @@ export default function OffersSection() {
               <div className="flex justify-end gap-3 px-5 sm:px-6 py-3.5 border-t border-zinc-100 dark:border-zinc-800 shrink-0 bg-zinc-50/90 dark:bg-[#0c0e17]/90 backdrop-blur-md">
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs sm:text-sm font-medium cursor-pointer transition-colors"
+                  className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs sm:text-sm font-medium cursor-pointer transition-colors disabled:opacity-50"
                 >
                   Cancel
                 </button>

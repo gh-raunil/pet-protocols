@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import toast from "react-hot-toast";
-import Tooltip, { HelpTooltip } from "@/components/ui/Tooltip";
+import Tooltip from "@/components/ui/Tooltip";
 import {
   Truck,
   Package,
@@ -12,26 +13,19 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
-  Receipt,
   Search,
   RefreshCw,
   ExternalLink,
   ChevronDown,
   ChevronUp,
-  DollarSign,
   User,
   Check,
-  Send,
-  Calendar,
   Navigation,
   Radio,
-  Signal,
   ShieldAlert,
   Compass,
-  Gauge,
   AlertTriangle,
   Power,
-  WifiOff,
   Lock,
   Banknote,
   Wallet,
@@ -44,7 +38,6 @@ import {
   Bike,
   ChefHat,
   MoreVertical,
-  Filter,
   Maximize2,
   Minimize2,
 } from "lucide-react";
@@ -54,6 +47,23 @@ import {
 } from "@/hooks/useDeliveryGpsTransmitter";
 import { getOrderDistanceInfo, buildMapplsDirectionUrl } from "@/lib/geoDistance";
 import DeliveryRouteMap from "./DeliveryRouteMap";
+
+function isOrderCod(order) {
+  if (!order) return false;
+  const method = String(order.paymentMethod || "").toLowerCase();
+  return method.includes("cod") || method.includes("cash");
+}
+
+function isCashCollected(order) {
+  if (!order) return false;
+  if (isOrderCod(order)) {
+    return (
+      order.status === "delivered" &&
+      Boolean(order.codPaymentHandler?.collected || order.paymentStatus === "paid")
+    );
+  }
+  return Boolean(order.paymentStatus === "paid" || order.paymentStatus === "test_paid");
+}
 
 export default function DeliveryWorkspace({ restaurantName = "" }) {
   const { data: session } = useSession();
@@ -81,7 +91,8 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
   const [enlargedOrderMapId, setEnlargedOrderMapId] = useState(null);
   const [moreMenuOrderId, setMoreMenuOrderId] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
-  const [deliveryNote, setDeliveryNote] = useState({});
+  const fetchAbortRef = useRef(null);
+  const manuallyStoppedOrderIdsRef = useRef(new Set());
 
   // Handover Verification (OTP) Modal State
   const [handoverModalOrder, setHandoverModalOrder] = useState(null);
@@ -89,6 +100,25 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
   const [handoverSubmitting, setHandoverSubmitting] = useState(false);
   const [handoverError, setHandoverError] = useState("");
   const [handoverRemainingAttempts, setHandoverRemainingAttempts] = useState(null);
+
+  const closeHandoverModal = useCallback(() => {
+    if (handoverSubmitting) return;
+    setHandoverModalOrder(null);
+    setHandoverOtpCode("");
+    setHandoverError("");
+    setHandoverRemainingAttempts(null);
+  }, [handoverSubmitting]);
+
+  useEffect(() => {
+    if (!handoverModalOrder) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        closeHandoverModal();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handoverModalOrder, closeHandoverModal]);
 
   const handleVerifyHandoverModal = async (e) => {
     if (e) e.preventDefault();
@@ -131,9 +161,11 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      if (data.success && data.order) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.order) {
         setOrders((prev) => prev.map((o) => (o._id === order._id ? data.order : o)));
+        manuallyStoppedOrderIdsRef.current.delete(order._id);
+        if (order.orderId) manuallyStoppedOrderIdsRef.current.delete(order.orderId);
 
         if (
           gpsTransmitter.activeOrderId === order._id ||
@@ -148,7 +180,9 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
         setHandoverError("");
         setHandoverRemainingAttempts(null);
       } else {
-        setHandoverError(data.message || "Failed to verify handover code.");
+        setHandoverError(
+          data.message || data.error || `Failed to verify handover code (HTTP ${res.status}).`
+        );
         if (data.remainingAttempts !== undefined) {
           setHandoverRemainingAttempts(data.remainingAttempts);
         }
@@ -163,11 +197,11 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
   const toggleDoorstepMap = (orderId) => {
     setExpandedMapOrderIds((prev) => {
       const next = new Set(prev);
-      const key = `collapsed_${orderId}`;
-      if (next.has(key)) {
-        next.delete(key);
+      if (next.has(orderId)) {
+        next.delete(orderId);
+        setEnlargedOrderMapId((cur) => (cur === orderId ? null : cur));
       } else {
-        next.add(key);
+        next.add(orderId);
       }
       return next;
     });
@@ -175,6 +209,25 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
 
   const gpsTransmitter = useDeliveryGpsTransmitter();
   const [staffDeviceCoords, setStaffDeviceCoords] = useState(null);
+
+  const stopGpsForOrder = useCallback(
+    (order) => {
+      if (order?._id) manuallyStoppedOrderIdsRef.current.add(order._id);
+      if (order?.orderId) manuallyStoppedOrderIdsRef.current.add(order.orderId);
+      gpsTransmitter.stopTracking("stopped");
+    },
+    [gpsTransmitter.stopTracking]
+  );
+
+  const startGpsForOrder = useCallback(
+    (trackingId, order) => {
+      if (trackingId) manuallyStoppedOrderIdsRef.current.delete(trackingId);
+      if (order?._id) manuallyStoppedOrderIdsRef.current.delete(order._id);
+      if (order?.orderId) manuallyStoppedOrderIdsRef.current.delete(order.orderId);
+      gpsTransmitter.startTracking(trackingId, order);
+    },
+    [gpsTransmitter.startTracking]
+  );
 
   // Auto-acquire and watch staff device geolocation ONLY for delivery staff (managers do not share live GPS)
   useEffect(() => {
@@ -219,47 +272,71 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
     };
   }, [isManager]);
 
-  const isOrderCod = (order) => {
-    if (!order) return false;
-    const method = String(order.paymentMethod || "").toLowerCase();
-    return method.includes("cod") || method.includes("cash") || order.paymentStatus === "pending";
-  };
-
-  const isCashCollected = (order) => {
-    if (!order) return false;
-    if (isOrderCod(order)) {
-      return (order.status === "out_for_delivery" || order.status === "delivered") && Boolean(order.codPaymentHandler?.collected || order.paymentStatus === "paid");
+  const loadOrders = useCallback(async (isSilent = false) => {
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
     }
-    return Boolean(order.paymentStatus === "paid" || order.paymentStatus === "test_paid");
-  };
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
 
-  async function loadOrders(isSilent = false) {
     try {
       if (!isSilent) setLoading(true);
       else setRefreshing(true);
       setError("");
 
-      const res = await fetch("/api/restaurant/orders");
-      const data = await res.json();
-      if (data.success && Array.isArray(data.orders)) {
+      const res = await fetch("/api/restaurant/orders", { signal: controller.signal });
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
+
+      if (!res.ok) {
+        setError(data?.message || data?.error || `Failed to load delivery orders (HTTP ${res.status}).`);
+        return;
+      }
+
+      if (data?.success && Array.isArray(data.orders)) {
         setOrders(data.orders);
       } else {
-        setError(data.message || data.error || "Failed to load delivery orders.");
+        setError(data?.message || data?.error || "Failed to load delivery orders.");
       }
     } catch (err) {
+      if (err?.name === "AbortError") return;
       console.error("Delivery load error:", err);
       setError("Network error fetching live delivery tasks.");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (fetchAbortRef.current === controller) {
+        fetchAbortRef.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadOrders();
-    const interval = setInterval(() => loadOrders(true), 20000); // Polling every 20s
-    return () => clearInterval(interval);
-  }, []);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      loadOrders(true);
+    }, 20000); // Polling every 20s while tab is visible
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        loadOrders(true);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+      if (fetchAbortRef.current) {
+        fetchAbortRef.current.abort();
+      }
+    };
+  }, [loadOrders]);
 
   // Teardown GPS if active tracked order gets marked delivered or cancelled elsewhere
   useEffect(() => {
@@ -312,8 +389,8 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
           ...extra,
         }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         // Update locally
         setOrders((prev) =>
           prev.map((o) => (o._id === orderId ? { ...o, status: newStatus, ...codExtra, ...extra } : o))
@@ -325,10 +402,12 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
 
         if (newStatus === "out_for_delivery") {
           toast.success("Order dispatched! Live GPS tracking activated for delivery.");
-          if (!isManager && currentOrder) {
-            gpsTransmitter.startTracking(orderId, currentOrder);
+          if (!isManager && currentOrder && !isPickupOrder(currentOrder)) {
+            startGpsForOrder(orderId, currentOrder);
           }
         } else if (newStatus === "delivered" || newStatus === "cancelled") {
+          manuallyStoppedOrderIdsRef.current.delete(orderId);
+          if (currentOrder?.orderId) manuallyStoppedOrderIdsRef.current.delete(currentOrder.orderId);
           // Teardown GPS when delivered or cancelled
           if (
             gpsTransmitter.activeOrderId === orderId ||
@@ -338,7 +417,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
           }
         }
       } else {
-        toast.error(data.message || "Failed to update delivery status.");
+        toast.error(data.message || data.error || `Failed to update delivery status (HTTP ${res.status}).`);
       }
     } catch (err) {
       console.error("Update error:", err);
@@ -381,8 +460,8 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
           },
         }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         toast.success(`₹${amount.toFixed(2)} cash collected! Cash recorded in hand.`);
         setOrders((prev) =>
           prev.map((o) =>
@@ -404,7 +483,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
           )
         );
       } else {
-        toast.error(data.message || "Failed to record cash collection.");
+        toast.error(data.message || data.error || `Failed to record cash collection (HTTP ${res.status}).`);
       }
     } catch (err) {
       console.error("Cash collection error:", err);
@@ -431,8 +510,8 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
           action: "settle_cod_cash",
         }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         toast.success(data.message || "COD cash marked as settled with manager.", { icon: "🤝" });
         setOrders((prev) =>
           prev.map((o) =>
@@ -453,7 +532,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
           )
         );
       } else {
-        toast.error(data.message || "Failed to settle cash.");
+        toast.error(data.message || data.error || `Failed to settle cash (HTTP ${res.status}).`);
       }
     } catch (err) {
       console.error("Settle cash error:", err);
@@ -510,15 +589,37 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
   useEffect(() => {
     if (isManager || typeof window === "undefined" || !navigator.geolocation) return;
     if (gpsTransmitter.activeOrderId) return;
+    if (
+      gpsTransmitter.trackingStatus === "permission_denied" ||
+      gpsTransmitter.trackingStatus === "unauthorized" ||
+      gpsTransmitter.trackingStatus === "unsupported"
+    ) {
+      return;
+    }
 
     const myActiveTransitOrder = orders.find(
-      (o) => o.status === "out_for_delivery" && isMyOrder(o)
+      (o) =>
+        o.status === "out_for_delivery" &&
+        !isPickupOrder(o) &&
+        isMyOrder(o) &&
+        !manuallyStoppedOrderIdsRef.current.has(o._id) &&
+        !(o.orderId && manuallyStoppedOrderIdsRef.current.has(o.orderId))
     );
 
     if (myActiveTransitOrder) {
-      gpsTransmitter.startTracking(myActiveTransitOrder.orderId || myActiveTransitOrder._id, myActiveTransitOrder);
+      gpsTransmitter.startTracking(
+        myActiveTransitOrder.orderId || myActiveTransitOrder._id,
+        myActiveTransitOrder
+      );
     }
-  }, [orders, isManager, isMyOrder, gpsTransmitter.activeOrderId, gpsTransmitter.startTracking]);
+  }, [
+    orders,
+    isManager,
+    isMyOrder,
+    gpsTransmitter.activeOrderId,
+    gpsTransmitter.trackingStatus,
+    gpsTransmitter.startTracking,
+  ]);
 
   // Filtered orders: scoped so staff only sees unassigned pickup tasks or their own orders
   const filteredOrders = useMemo(() => {
@@ -569,7 +670,13 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
       (o) => o.status === "delivered" && (isManager || isMyOrder(o))
     ).length;
     const codToCollect = orders
-      .filter((o) => o.status === "out_for_delivery" && o.paymentStatus !== "paid" && (isManager || isMyOrder(o)))
+      .filter(
+        (o) =>
+          o.status === "out_for_delivery" &&
+          isOrderCod(o) &&
+          !isCashCollected(o) &&
+          (isManager || isMyOrder(o))
+      )
       .reduce((acc, curr) => acc + (curr.totalAmount || 0), 0);
 
     return { ready, inTransit, deliveredToday, codToCollect };
@@ -577,15 +684,9 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
 
   // Comprehensive COD cash summary & reconciliation dataset: scoped to this particular staff member
   const codSummary = useMemo(() => {
-    const allCodOrders = orders.filter((o) => {
-      const mode = String(o.paymentMethod || "").toLowerCase();
-      return (
-        mode.includes("cod") ||
-        mode.includes("cash") ||
-        o.paymentStatus === "pending" ||
-        o.codPaymentHandler?.collected
-      );
-    });
+    const allCodOrders = orders.filter(
+      (o) => isOrderCod(o) || Boolean(o.codPaymentHandler?.collected)
+    );
 
     // When viewing as staff (not manager), restrict COD dataset strictly to orders collected by this staff member
     const codOrders = isManager ? allCodOrders : allCodOrders.filter(isMyOrder);
@@ -834,7 +935,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
             </button>
           ))}
 
-          {/* Filter / Register Toggle Pill */}
+          {/* COD Cash Register Toggle Pill */}
           <button
             onClick={() => setActiveTab(activeTab === "deliveries" ? "cod_register" : "deliveries")}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 min-h-[36px] flex items-center gap-1.5 border ${
@@ -842,10 +943,10 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                 ? "bg-amber-600 text-white border-amber-600 shadow-xs"
                 : "bg-white dark:bg-white/5 border-stone-200 dark:border-white/10 text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-white/10"
             }`}
-            title="Toggle Filter & COD Reconciliation view"
+            title="Toggle COD Cash Register & Reconciliation"
           >
-            <Filter size={13} />
-            <span>Filter</span>
+            <Wallet size={13} />
+            <span>COD Register</span>
           </button>
         </div>
       </div>
@@ -895,10 +996,44 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
 
 
       {/* ── ORDERS LIST ─────────────────────────────────────────────── */}
+      {!loading && error && orders.length > 0 && (
+        <div className="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-rose-700 dark:text-rose-300">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span className="font-semibold">{error} Showing last loaded orders.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadOrders(true)}
+            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition shrink-0 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="py-20 text-center text-stone-500 dark:text-stone-400">
           <RefreshCw size={28} className="animate-spin mx-auto text-blue-500 mb-3" />
           <p className="text-sm font-medium">Loading live delivery tasks...</p>
+        </div>
+      ) : error && orders.length === 0 ? (
+        <div className="bg-white dark:bg-[#10141f] border border-rose-200/90 dark:border-rose-500/30 rounded-3xl p-12 text-center">
+          <AlertCircle className="w-12 h-12 text-rose-500 mx-auto mb-3" />
+          <h3 className="text-base font-bold text-stone-900 dark:text-white">
+            Unable to load delivery orders
+          </h3>
+          <p className="text-xs text-rose-600 dark:text-rose-400 mt-1 max-w-sm mx-auto">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={() => loadOrders(false)}
+            className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition cursor-pointer shadow-xs"
+          >
+            <RefreshCw size={14} />
+            <span>Retry</span>
+          </button>
         </div>
       ) : filteredOrders.length === 0 ? (
         <div className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-3xl p-12 text-center">
@@ -917,9 +1052,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
           {filteredOrders.map((order) => {
             const isExpanded = expandedOrderId === order._id;
             const isCOD = isOrderCod(order);
-            const isPaid = isCOD
-              ? (order.status === "out_for_delivery" || order.status === "delivered") && (order.paymentStatus === "paid" || order.codPaymentHandler?.collected)
-              : (order.paymentStatus === "paid" || order.paymentStatus === "test_paid");
+            const isPaid = isCashCollected(order);
             const isUpdating = updatingId === order._id;
             const isPickup = isPickupOrder(order);
             const isOrderTracking =
@@ -929,10 +1062,10 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
             return (
               <div
                 key={order._id}
-                className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl shadow-xs overflow-hidden transition-all hover:border-blue-500/40"
+                className="bg-white dark:bg-[#10141f] border border-stone-200/90 dark:border-white/10 rounded-2xl shadow-xs transition-all hover:border-blue-500/40"
               >
                 {/* ── CARD HEADER ───────────────────────────────────── */}
-                <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 border-b border-stone-100 dark:border-white/5">
+                <div className="p-4 sm:p-5 rounded-t-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 border-b border-stone-100 dark:border-white/5">
                   <div className="flex items-start gap-3.5 w-full min-w-0">
                     <div className="w-11 h-11 rounded-2xl bg-[#edf5ff] dark:bg-blue-950/40 text-[#2563eb] dark:text-blue-400 flex items-center justify-center shrink-0 border border-[#dbeafe] dark:border-blue-500/20">
                       <Truck size={20} />
@@ -1038,10 +1171,15 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                             <AlertTriangle size={12} className={isPaid ? "text-[#16a34a]" : "text-[#ea580c]"} />
                             <span>{isPaid ? "COD: Paid" : `COD: ₹${Math.round(order.totalAmount || 0)}`}</span>
                           </span>
-                        ) : (
+                        ) : isPaid ? (
                           <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-[#ecfdf5] dark:bg-emerald-950/30 text-[#16a34a] dark:text-emerald-400 border-[#d1fae5] dark:border-emerald-500/30 flex items-center gap-1.5">
                             <Check size={12} strokeWidth={2.5} />
                             <span>Paid Online</span>
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-[#fff7ed] dark:bg-orange-950/30 text-[#ea580c] dark:text-orange-400 border-[#ffedd5] dark:border-orange-500/30 flex items-center gap-1.5">
+                            <AlertTriangle size={12} className="text-[#ea580c]" />
+                            <span>Payment Pending</span>
                           </span>
                         )}
                       </div>
@@ -1062,13 +1200,13 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                             <span>Dispatch Order</span>
                           </button>
                         ) : (
-                          <a
+                          <Link
                             href="/delivery/assign"
                             className="w-full sm:w-auto min-h-[40px] bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition shadow-xs flex items-center justify-center gap-1.5"
                           >
                             <Bike size={14} />
                             <span>Assign Driver</span>
-                          </a>
+                          </Link>
                         )
                       ) : (
                         <button
@@ -1083,11 +1221,11 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                     )}
 
                     {order.status === "out_for_delivery" && (
-                      <div className="w-full md:w-auto grid grid-cols-3 sm:flex sm:items-center gap-2">
+                      <div className={`w-full md:w-auto grid ${isPickup ? "grid-cols-2" : "grid-cols-3"} sm:flex sm:items-center gap-2`}>
                         {!isPickup && (
                           isOrderTracking ? (
                             <button
-                              onClick={() => gpsTransmitter.stopTracking("stopped")}
+                              onClick={() => stopGpsForOrder(order)}
                               className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#fecaca] dark:border-rose-500/30 bg-[#fef2f2] dark:bg-rose-950/30 hover:bg-[#fee2e2] text-[#dc2626] dark:text-rose-400 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
                               title="Stop sending GPS coordinates for this order"
                             >
@@ -1096,7 +1234,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                             </button>
                           ) : (
                             <button
-                              onClick={() => gpsTransmitter.startTracking(order.orderId || order._id, order)}
+                              onClick={() => startGpsForOrder(order.orderId || order._id, order)}
                               className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#dbeafe] dark:border-blue-500/30 bg-[#eff6ff] dark:bg-blue-950/30 hover:bg-[#dbeafe] text-[#2563eb] dark:text-blue-400 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
                               title="Transmit live device GPS"
                             >
@@ -1211,7 +1349,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                   const hasCustomerLiveGps = Boolean(order.customerLocation?.latitude && order.customerLocation?.longitude);
                   const navLat = order.address?.latitude || order.customerLocation?.latitude;
                   const navLng = order.address?.longitude || order.customerLocation?.longitude;
-                  const isMapOpen = !expandedMapOrderIds.has(`collapsed_${order._id}`);
+                  const isMapOpen = expandedMapOrderIds.has(order._id);
                   const distInfo = getOrderDistanceInfo(order);
                   const isCOD = isOrderCod(order);
                   const isPaid = isCashCollected(order);
@@ -1331,7 +1469,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                             isMapOpen ? (
                               <div className={`w-full ${enlargedOrderMapId === order._id ? "" : "h-[340px] sm:h-[380px] lg:h-[430px] rounded-2xl overflow-hidden border border-stone-200 dark:border-white/10 relative"}`}>
                                 <DeliveryRouteMap
-                                  key={`delivery-map-${order._id}-${enlargedOrderMapId === order._id ? "fullscreen" : "compact"}`}
+                                  key={`delivery-map-${order._id}`}
                                   origin={
                                     !isManager && gpsTransmitter.lastLocation?.latitude
                                       ? {
@@ -1525,10 +1663,10 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                             </div>
 
                             {/* Status notice */}
-                            {isCOD && !isPaid && (
+                            {!isPaid && (
                               <div className="text-xs font-semibold text-[#ea580c] dark:text-orange-400 flex items-center gap-1.5 py-0.5">
                                 <AlertTriangle size={13} className="shrink-0" />
-                                <span>Cash collection pending</span>
+                                <span>{isCOD ? "Cash collection pending" : "Online payment pending"}</span>
                               </div>
                             )}
 
@@ -1573,7 +1711,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                             )}
 
                             {/* Settlement status */}
-                            {isPaid && isOrderCod(order) && (order.status === "out_for_delivery" || order.status === "delivered") && order.codPaymentHandler?.collected && (
+                            {isPaid && isOrderCod(order) && order.status === "delivered" && order.codPaymentHandler?.collected && (
                               <div className="flex items-center justify-between text-xs pt-1">
                                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                                   order.codPaymentHandler?.settledWithManager
@@ -1606,7 +1744,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                 <button
                   type="button"
                   onClick={() => setExpandedOrderId(isExpanded ? null : order._id)}
-                  className="w-full py-3 px-4 border-t border-stone-100 dark:border-white/5 text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition bg-stone-50/40 dark:bg-white/[0.01] hover:bg-stone-100/60 cursor-pointer"
+                  className={`w-full py-3 px-4 border-t border-stone-100 dark:border-white/5 text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition bg-stone-50/40 dark:bg-white/[0.01] hover:bg-stone-100/60 cursor-pointer ${isExpanded ? "" : "rounded-b-2xl"}`}
                 >
                   <Package size={14} className="text-stone-400" />
                   <span>{isExpanded ? "Hide Full Order Details" : "View Full Order Details"}</span>
@@ -1615,7 +1753,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
 
                 {/* ── EXPANDED FULL DETAILS (Order items & Instructions) ─── */}
                 {isExpanded && (
-                  <div className="p-4 sm:p-5 border-t border-stone-200/80 dark:border-white/10 bg-white dark:bg-[#10141f] space-y-4">
+                  <div className="p-4 sm:p-5 rounded-b-2xl border-t border-stone-200/80 dark:border-white/10 bg-white dark:bg-[#10141f] space-y-4">
                     <h4 className="font-extrabold text-xs text-stone-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
                       <Package size={14} className="text-orange-500" />
                       <span>Order Items Breakdown & Special Instructions</span>
@@ -1878,7 +2016,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
 
                   <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
                     {codSummary.totalUnsettled > 0 && (
-                      <Tooltip content="Confirm deposit of all collected cash into the restaurant cash register" position="top">
+                      <Tooltip content="Confirm deposit of all collected cash into the restaurant cash register" placement="top">
                         <button
                           onClick={() =>
                             handleSettleCash(
@@ -1895,7 +2033,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                       </Tooltip>
                     )}
 
-                    <Tooltip content="Export an Excel/CSV audit spreadsheet of all COD orders, handlers, and settlement logs" position="top">
+                    <Tooltip content="Export an Excel/CSV audit spreadsheet of all COD orders, handlers, and settlement logs" placement="top">
                       <button
                         onClick={downloadCodReport}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/15 text-stone-800 dark:text-stone-200 text-xs font-bold transition cursor-pointer"
@@ -1956,7 +2094,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                           </div>
 
                           {staff.unsettledAmount > 0 ? (
-                            <Tooltip content={`Confirm receipt of physical cash from ${staff.staffName} into register`} position="top">
+                            <Tooltip content={`Confirm receipt of physical cash from ${staff.staffName} into register`} placement="top">
                               <button
                                 onClick={() => handleSettleCash(staff.orderIds, staff.staffName)}
                                 disabled={updatingId !== null}
@@ -2087,8 +2225,18 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
       )}
       {/* ── SECURE DELIVERY HANDOVER OTP MODAL ────────────────────────── */}
       {handoverModalOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white dark:bg-[#151926] rounded-3xl border border-stone-200 dark:border-white/10 shadow-2xl max-w-md w-full p-6 sm:p-7 space-y-5 overflow-hidden relative">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeHandoverModal();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="handover-modal-title"
+            className="bg-white dark:bg-[#151926] rounded-3xl border border-stone-200 dark:border-white/10 shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 sm:p-7 space-y-5 relative"
+          >
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -2096,7 +2244,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                   <ShieldCheck size={24} />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-stone-900 dark:text-white">
+                  <h3 id="handover-modal-title" className="text-base font-extrabold text-stone-900 dark:text-white">
                     Verify Customer Handover
                   </h3>
                   <p className="text-xs text-stone-500 dark:text-stone-400 font-mono">
@@ -2105,14 +2253,8 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
                 </div>
               </div>
               <button
-                onClick={() => {
-                  if (!handoverSubmitting) {
-                    setHandoverModalOrder(null);
-                    setHandoverOtpCode("");
-                    setHandoverError("");
-                    setHandoverRemainingAttempts(null);
-                  }
-                }}
+                type="button"
+                onClick={closeHandoverModal}
                 disabled={handoverSubmitting}
                 aria-label="Close Handover Dialog"
                 className="min-w-[44px] min-h-[44px] -mr-1 -mt-1 rounded-2xl bg-stone-100 dark:bg-white/5 hover:bg-stone-200 dark:hover:bg-white/10 text-stone-500 transition cursor-pointer disabled:opacity-40 flex items-center justify-center"
@@ -2193,12 +2335,7 @@ export default function DeliveryWorkspace({ restaurantName = "" }) {
               <div className="flex items-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setHandoverModalOrder(null);
-                    setHandoverOtpCode("");
-                    setHandoverError("");
-                    setHandoverRemainingAttempts(null);
-                  }}
+                  onClick={closeHandoverModal}
                   disabled={handoverSubmitting}
                   className="flex-1 min-h-[48px] py-3.5 px-4 rounded-xl border border-stone-200 dark:border-white/10 text-stone-700 dark:text-stone-300 font-bold text-xs sm:text-sm hover:bg-stone-100 dark:hover:bg-white/5 transition cursor-pointer disabled:opacity-40 flex items-center justify-center"
                 >
